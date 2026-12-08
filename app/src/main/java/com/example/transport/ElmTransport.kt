@@ -65,16 +65,38 @@ class ReplayTransport(
 
     // Mutable ECU DID store allowing armed 2E / 3B writes & rollback verification in Replay mode
     private val sid309WritableDids = mutableMapOf(
-        "2432" to "23AA", // CSF upstream temperature setpoint (640.0 °C)
+        "2432" to "23AA", // Read-only CSF upstream temperature setpoint (640.0 °C)
         "24FB" to "8004", // Diff pressure adaptation offset (+4 hPa)
-        "24C2" to "8003", // Diff pressure adaptation offset 24C2 (+3 mbar)
+        "24C2" to "8003", // Memorised diff pressure offset 24C2 (+3 mbar)
+        "2497" to "0078", // Estimated soot mass offset for cold start (1.20 g)
+        "2499" to "01",   // Active calculation of soot mass offset (1 = activated)
+        "24A5" to "00DC", // Memorized soot mass left after regen (2.20 g)
+        "24FD" to "80530240", // Estimated soot mass main integrator (~5.44 g, 32-bit signed offset 0x80000000)
+        "2482" to "0018", // Regen successes cold
+        "2483" to "0062", // Regen successes medium
+        "2484" to "009E", // Regen successes hot
+        "2488" to "6A40", // Elapsed time since last regen
+        "2112" to "00",   // OWE after-sales oil drain init boolean
         "211B" to "0704", // Oil dilution rate (2.74%)
-        "242C" to "0220", // DPF Soot mass (5.44 g)
+        "211E" to "00",   // Oil drain requested boolean
+        "212A" to "01",   // OBD request of active combustion mode
+        "212B" to "00",   // OBD combustion mode analysis request boolean
+        "255F" to "00",   // Statemachine manual mode boolean
+        "242C" to "0220", // Read-only DPF Soot mass (5.44 g)
         "2558" to "0156", // Distance since last regen (342 km)
-        "2701" to "414231324344", // Replay fixture injector 1 code "AB12CD"
-        "2702" to "454633344748", // Replay fixture injector 2 code "EF34GH"
-        "2703" to "4A4B35364C4D", // Replay fixture injector 3 code "JK56LM"
-        "2704" to "4E5037385152", // Replay fixture injector 4 code "NP78QR"
+        // Real SID309 I2C / ICVA DID identifiers from d23_deep_routines.txt (Replay fixture values)
+        "FD0D" to "11223344", // Factory I2C data cyl 1 (4 bytes)
+        "FD0E" to "22334455", // Factory I2C data cyl 2 (4 bytes)
+        "FD0F" to "33445566", // Factory I2C data cyl 3 (4 bytes)
+        "FD10" to "44556677", // Factory I2C data cyl 4 (4 bytes)
+        "FD1D" to "A1B2",     // Factory I2C CKS cyl 1 (2 bytes)
+        "FD3C" to "B2C3",     // Factory I2C CKS cyl 2 (2 bytes)
+        "FD3D" to "C3D4",     // Factory I2C CKS cyl 3 (2 bytes)
+        "FD3E" to "D4E5",     // Factory I2C CKS cyl 4 (2 bytes)
+        "FE61" to "413130",   // Factory ICVA 0km ASCII cyl 1 "A10" (3 bytes)
+        "FE62" to "423230",   // Factory ICVA 0km ASCII cyl 2 "B20" (3 bytes)
+        "FE63" to "433330",   // Factory ICVA 0km ASCII cyl 3 "C30" (3 bytes)
+        "FE64" to "443430",   // Factory ICVA 0km ASCII cyl 4 "D40" (3 bytes)
         "F190" to "4D4E5443424E4432334130303132333435" // Sample Navara D23 VIN
     )
 
@@ -151,26 +173,41 @@ class ReplayTransport(
             return "590209$dtcs\r\r>"
         }
 
-        if (cmd.startsWith("31")) {
-            val sub = cmd.drop(2).take(2)
-            val rid = cmd.drop(4).take(4)
-            if (rid == "0402") {
-                sid309WritableDids["24FB"] = "8000"
-                sid309WritableDids["24C2"] = "8000"
+        // SID309 StartRoutineByLocalIdentifier ($31 <LID> <OPT>) per sid309_dpf_macros.txt
+        if (cmd.startsWith("31") && cmd.length >= 6) {
+            val lid = cmd.substring(2, 4)
+            val opt = cmd.substring(4, 6)
+            if (lid == "0D" && opt == "00") {
+                simulateActiveRegen = true
             }
-            if (rid == "0205") {
-                sid309WritableDids["211B"] = "0000"
+            val status = if (opt == "01") "02" else "01" // 01=In progress, 02=Complete and OK
+            return "71$lid$status\r\r>"
+        }
+
+        // SID309 StopRoutineByLocalIdentifier ($32 <LID> <OPT>) per sid309_dpf_macros.txt
+        if (cmd.startsWith("32") && cmd.length >= 6) {
+            val lid = cmd.substring(2, 4)
+            if (lid == "0D") {
+                simulateActiveRegen = false
             }
-            if (rid == "0301") {
-                sid309WritableDids["242C"] = "0000"
-            }
-            return "71$sub${rid}00\r\r>"
+            return "72${lid}00\r\r>"
+        }
+
+        // SID309 Output Control ($30 <CTL_ID> <CMD>) per sid309_dpf_macros.txt
+        if (cmd.startsWith("30") && cmd.length >= 6) {
+            val ctlId = cmd.substring(2, 4)
+            val ctlCmd = cmd.substring(4, 6)
+            val status = if (ctlCmd == "11") "02" else "01"
+            return "70$ctlId$status\r\r>"
         }
 
         if (cmd.startsWith("2E") && cmd.length >= 8) {
             val did = cmd.substring(2, 6)
             val valueHex = cmd.substring(6)
             sid309WritableDids[did] = valueHex
+            if (did == "24C2" && valueHex == "7FFF") {
+                sid309WritableDids["24FB"] = "8000"
+            }
             return "6E$did\r\r>"
         }
 
@@ -303,34 +340,38 @@ class ReplayTransport(
             "2556" -> "622556%04X\r\r>".format(if (regen) 4120 else 0)
             "2559" -> "622559%04X\r\r>".format(if (regen) 640 else 946)
             "211B" -> "62211B${sid309WritableDids["211B"] ?: "0704"}\r\r>"
-            "211E" -> "62211E00\r\r>"
+            "211E" -> "62211E${sid309WritableDids["211E"] ?: "00"}\r\r>"
+            "2112" -> "622112${sid309WritableDids["2112"] ?: "00"}\r\r>"
+            "212A" -> "62212A${sid309WritableDids["212A"] ?: "01"}\r\r>"
+            "212B" -> "62212B${sid309WritableDids["212B"] ?: "00"}\r\r>"
+            "255F" -> "62255F${sid309WritableDids["255F"] ?: "00"}\r\r>"
             "3439" -> "62343912\r\r>"
             "2006" -> "622006021E24\r\r>"
             "25AD" -> "6225AD021CCE\r\r>"
             "2557" -> "622557042680\r\r>"
             "2487" -> "6224871D4C\r\r>"
-            "2488" -> "6224886A40\r\r>"
+            "2488" -> "622488${sid309WritableDids["2488"] ?: "6A40"}\r\r>"
             "2481" -> "6224819B\r\r>"
-            "2482" -> "6224820018\r\r>"
-            "2483" -> "6224830062\r\r>"
-            "2484" -> "622484009E\r\r>"
+            "2482" -> "622482${sid309WritableDids["2482"] ?: "0018"}\r\r>"
+            "2483" -> "622483${sid309WritableDids["2483"] ?: "0062"}\r\r>"
+            "2484" -> "622484${sid309WritableDids["2484"] ?: "009E"}\r\r>"
             "2485" -> "62248500\r\r>"
+            "2497" -> "622497${sid309WritableDids["2497"] ?: "0078"}\r\r>"
+            "2499" -> "622499${sid309WritableDids["2499"] ?: "01"}\r\r>"
+            "24FD" -> "6224FD${sid309WritableDids["24FD"] ?: "80530240"}\r\r>"
             "255E" -> "62255E0003\r\r>"
             "25A3" -> "6225A30016\r\r>"
             "25A4" -> "6225A40002\r\r>"
             "25A5" -> "6225A50001\r\r>"
             "25A7" -> "6225A70013\r\r>"
             "24B2" -> "6224B269\r\r>"
-            "24A5" -> "6224A500DC\r\r>"
+            "24A5" -> "6224A5${sid309WritableDids["24A5"] ?: "00DC"}\r\r>"
             "24B1" -> "6224B100FA\r\r>"
             "24A6" -> "6224A60190\r\r>"
             "24A7" -> "6224A703E8\r\r>"
-            "2434" -> "62243400\r\r>"
+            "2434" -> "622434%02X\r\r>".format(if (regen) 0x02 else 0x00)
             "25AE" -> "6225AE01\r\r>"
             "25B5" -> "6225B501\r\r>"
-            "2701", "2702", "2703", "2704", "F190" -> {
-                "62$did${sid309WritableDids[did]}\r\r>"
-            }
             else -> {
                 val custom = sid309WritableDids[did]
                 if (custom != null) "62$did$custom\r\r>" else "NO DATA\r\r>"

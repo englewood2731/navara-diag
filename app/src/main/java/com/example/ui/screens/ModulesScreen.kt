@@ -182,9 +182,9 @@ fun ModulesScreen(
                                 )
                             }
                             Text(
-                                text = "${mod.txHeader}/${mod.rxFilter}",
+                                text = "${mod.txHeader}/${mod.rxFilter}${if (!mod.verifiedForLive) " • RO" else ""}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = tc.mutedText
+                                color = if (mod.verifiedForLive) tc.mutedText else tc.racingAmber
                             )
                             Text(
                                 text = when {
@@ -228,17 +228,30 @@ fun ModulesScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Addr ${selectedSpec.addressHex} • CAN ${selectedSpec.txHeader}/${selectedSpec.rxFilter} • ${selectedSpec.ecuFamily}",
+                                text = "Addr ${selectedSpec.addressHex} • CAN ${selectedSpec.txHeader}/${selectedSpec.rxFilter} • ${selectedSpec.dtcReadCmd} • ${selectedSpec.ecuFamily}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = tc.cyanTelemetry
                             )
+                            if (!selectedSpec.verifiedForLive) {
+                                Text(
+                                    text = "11-bit CAN TX/RX header not verified in reference dumps — live bus writes refused (REPLAY_ONLY).",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = tc.racingAmber
+                                )
+                            }
                         }
-                        if (scannedResult != null) {
-                            Text(
-                                text = "${scannedResult.latencyMs}ms",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = tc.mutedText
-                            )
+                        Column(
+                            horizontalAlignment = Alignment.End,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            ReplayOnlyBadge(selectedSpec.verifiedForLive)
+                            if (scannedResult != null) {
+                                Text(
+                                    text = "${scannedResult.latencyMs}ms",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = tc.mutedText
+                                )
+                            }
                         }
                     }
 
@@ -359,7 +372,7 @@ fun ModulesScreen(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                ReplayOnlyBadge(cmd.verifiedForLive)
+                                ReplayOnlyBadge(selectedSpec.verifiedForLive && cmd.verifiedForLive)
                                 RiskTierBadge(cmd.riskTier)
                             }
                         }

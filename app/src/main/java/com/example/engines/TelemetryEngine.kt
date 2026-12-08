@@ -420,7 +420,7 @@ class TelemetryEngine(
         const val CSV_HEADER =
             "timestamp,soot_g,dp_hpa,egt_turbo_c,egt_precat_c,egt_predpf_c,egt_postdpf_c,comb_mode,post_inj_mg,dist_regen_km,oil_dilut_pct,ect_c,boost_mbar,rpm,speed_kmh"
 
-        /** Verified SID309 2225A2 Regen Start Reason (byte & 7). */
+        /** Verified SID309 2225A2 Regen Start Reason (byte & 7, sid309_full_spec.txt). */
         val START_REASONS = mapOf(
             0 to "None",
             1 to "High Soot",
@@ -429,13 +429,12 @@ class TelemetryEngine(
             4 to "DeSOx Need"
         )
 
-        private val STOP_REASONS = mapOf(
-            0 to "None",
-            1 to "Completed (target soot)",
-            2 to "Interrupted (key off)",
-            3 to "Low temp / urban abort",
-            4 to "Max time reached",
-            5 to "Fault / safety abort"
+        /**
+         * SID309 22255C Regen Stop Reason (byte & 7, 3-bit raw code).
+         * sid309_full_spec.txt contains no ENUM table for 22255C, so raw 3-bit codes are shown verbatim.
+         */
+        val STOP_REASONS = mapOf(
+            0 to "None"
         )
 
         fun parseTorqueCsv(csvText: String): List<TorquePidPreset> {

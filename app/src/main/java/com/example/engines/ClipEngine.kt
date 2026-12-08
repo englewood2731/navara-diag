@@ -36,7 +36,9 @@ data class VehicleModuleSpec(
     val name: String,
     val txHeader: String,
     val rxFilter: String,
-    val ecuFamily: String
+    val ecuFamily: String,
+    val dtcReadCmd: String = "1902FF",
+    val verifiedForLive: Boolean = false
 )
 
 data class ScannedModuleResult(
@@ -92,7 +94,8 @@ data class ClipExecutionResult(
  * and Categorized Command Engine (RZ / AC / VP / SC / Extended).
  *
  * Every bus frame flows strictly through ElmWorker + SafetyGate, and any
- * write/reset enforces dry-run preview, valid armToken, and mandatory pre-write backup.
+ * write/reset enforces dry-run preview, valid armToken, verified CAN header /
+ * command live-safety check, and mandatory pre-write backup.
  */
 class ClipEngine(
     private val worker: ElmWorker,
@@ -107,7 +110,7 @@ class ClipEngine(
         COMMAND_CATALOG.filter { it.moduleAddrHex.equals(addrHex, ignoreCase = true) }
 
     /**
-     * Sweeps all 10 X60B / N_H60A vehicle modules with UDS ReadDTCInformation (19 02 FF).
+     * Sweeps all 10 X60B / N_H60A vehicle modules with read-only UDS ReadDTCInformation (19 02 xx).
      */
     suspend fun scanAllModules(
         onProgress: (ScannedModuleResult) -> Unit = {}
@@ -118,7 +121,7 @@ class ClipEngine(
             val target = ElmWorker.EcuTarget(mod.txHeader, mod.rxFilter, flowControl = true)
             val frame = runCatching {
                 worker.sendUds(
-                    command = "1902FF",
+                    command = mod.dtcReadCmd,
                     target = target,
                     expectedPrefix = "5902",
                     priority = ElmWorker.Priority.HIGH
@@ -147,11 +150,17 @@ class ClipEngine(
      * and backup policy WITHOUT transmitting anything on the bus.
      */
     fun buildDryRunPreview(module: VehicleModuleSpec, command: ClipCommandSpec): ClipDryRunPreview {
-        val warning = when (command.riskTier) {
+        val effectiveLiveVerified = module.verifiedForLive && command.verifiedForLive
+        val baseWarning = when (command.riskTier) {
             RiskTier.DANGEROUS_CODING -> "HIGH RISK: Modifies ECU non-volatile coding. Mandatory pre-write backup will run first."
             RiskTier.DTC_CLEAR -> "Clears module fault memory (14FFFFFF) on ${module.code} only. Never clears all modules silently."
             RiskTier.ACTUATOR -> "Activates hardware component on ${module.code}. Ensure vehicle is stationary with parking brake applied."
             RiskTier.SAFE_RESET -> "Resets learned adaptation values on ${module.code}. Mandatory SID309 injector backup runs first."
+        }
+        val warning = if (!module.verifiedForLive) {
+            "$baseWarning NOTE: CAN TX/RX header ${module.txHeader}/${module.rxFilter} for ${module.code} is not confirmed in the reference ECU dumps — excluded from live bus writes (REPLAY_ONLY)."
+        } else {
+            baseWarning
         }
         return ClipDryRunPreview(
             command = command,
@@ -162,13 +171,14 @@ class ClipEngine(
             riskTier = command.riskTier,
             requiresPreWriteBackup = command.requiresPreWriteBackup,
             warningNote = warning,
-            verifiedForLive = command.verifiedForLive
+            verifiedForLive = effectiveLiveVerified
         )
     }
 
     /**
-     * Executes an armed CLIP command with hard REPLAY_ONLY live guard, strict SafetyGate
-     * validation, and mandatory pre-write backup.
+     * Executes an armed CLIP command with hard REPLAY_ONLY live guard (checking both module
+     * CAN header verification and command verification), strict SafetyGate validation,
+     * and mandatory pre-write backup.
      */
     suspend fun executeCommand(
         module: VehicleModuleSpec,
@@ -176,13 +186,18 @@ class ClipEngine(
         armToken: String?
     ): ClipExecutionResult {
         val target = ElmWorker.EcuTarget(module.txHeader, module.rxFilter, flowControl = true)
+        val effectiveLiveVerified = module.verifiedForLive && command.verifiedForLive
 
-        // 0. Hard REPLAY_ONLY guard: refuse unverified write/reset/backup commands on live transports
-        if (!command.verifiedForLive && worker.isLiveTransport) {
+        // 0. Hard REPLAY_ONLY guard: refuse unverified commands OR unverified-header module writes on live transports
+        if (!effectiveLiveVerified && worker.isLiveTransport) {
             val seqStr = command.hexSequence.joinToString(";")
-            val msg = "REPLAY_ONLY: Command ${command.id} ($seqStr) is not verified for live hardware and is blocked on live transports."
-            worker.recordReplayOnlyBlock(module.txHeader, seqStr, msg)
-            throw com.example.transport.ReplayOnlyCommandException(seqStr, msg)
+            val reason = if (!module.verifiedForLive) {
+                "REPLAY_ONLY: Module ${module.code} (addr ${module.addressHex}) CAN header ${module.txHeader}/${module.rxFilter} is unverified in reference dumps; live bus write ${command.id} refused."
+            } else {
+                "REPLAY_ONLY: Command ${command.id} ($seqStr) is blocked on live transports until SID309 pre-write injector read DIDs are confirmed."
+            }
+            worker.recordReplayOnlyBlock(module.txHeader, seqStr, reason)
+            throw com.example.transport.ReplayOnlyCommandException(seqStr, reason)
         }
 
         // 1. Pre-validate every frame in the sequence via SafetyGate BEFORE taking a backup
@@ -197,7 +212,7 @@ class ClipEngine(
                         target = target,
                         priority = ElmWorker.Priority.HIGH,
                         armToken = armToken,
-                        verifiedForLive = command.verifiedForLive
+                        verifiedForLive = effectiveLiveVerified
                     )
                     throw e
                 }
@@ -220,7 +235,7 @@ class ClipEngine(
                 target = target,
                 priority = ElmWorker.Priority.HIGH,
                 armToken = armToken,
-                verifiedForLive = command.verifiedForLive
+                verifiedForLive = effectiveLiveVerified
             )
             responses += frameHex to frame.hex
             if (frame.isNegativeResponse) {
@@ -317,28 +332,39 @@ class ClipEngine(
             "P0544" to "Exhaust Gas Temperature Sensor Bank 1 Sensor 1"
         )
 
+        /**
+         * Logical ECU addresses and dtcReadCmd verified against sid309_full_spec.txt §2,
+         * d23_deep_routines.txt §1, and d23_ecu_report.txt.
+         *
+         * ONLY SID309 (7A, 7E0/7E8) has verified 11-bit CAN TX/RX headers in the reference files
+         * (presets CSV files + ISO-15765 ECM). All 9 secondary N_H60A / N_H60B modules lack explicit
+         * 11-bit TX/RX CAN IDs in the 4 reference dumps and are therefore marked verifiedForLive=false
+         * (excluded from all live bus writes until verified via V5ecu.zip db.json).
+         */
         val X60B_MODULES = listOf(
-            VehicleModuleSpec("7A", "SID309", "Engine ECM (M9T 2.3 dCi)", "7E0", "7E8", "SID309"),
-            VehicleModuleSpec("1E", "4WD", "All-Mode 4x4 Transfer Case", "746", "766", "N_H60A_4WD"),
-            VehicleModuleSpec("01", "ABS-VDC", "ABS / Vehicle Dynamic Control", "740", "760", "N_H60A_ABS"),
-            VehicleModuleSpec("1B", "DIFF_LOCK", "Rear Differential Lock", "75B", "77B", "N_H60A_DIFF"),
-            VehicleModuleSpec("26", "BCM", "Body Control Module", "745", "765", "N_H60B_BCM"),
-            VehicleModuleSpec("27", "USM", "Underhood Switching Module", "74D", "76D", "N_H60B_USM"),
-            VehicleModuleSpec("29", "HVAC", "Climate Control", "744", "764", "N_H60B_HVAC"),
-            VehicleModuleSpec("2C", "AB-SRS", "Airbag / SRS Restraints", "752", "772", "N_H60B_SRS"),
-            VehicleModuleSpec("51", "METER", "Instrument Cluster", "743", "763", "N_H60B_METER"),
-            VehicleModuleSpec("6E", "TCM", "Transmission Control Module", "7E1", "7E9", "N_H60B_TCM")
+            VehicleModuleSpec("7A", "SID309", "Engine ECM (M9T 2.3 dCi)", "7E0", "7E8", "SID309", dtcReadCmd = "1902FF", verifiedForLive = true),
+            VehicleModuleSpec("1E", "4WD", "All-Mode 4x4 Transfer Case", "746", "766", "N_H60A_4WD", dtcReadCmd = "1902FF", verifiedForLive = false),
+            VehicleModuleSpec("01", "ABS-VDC", "ABS / Vehicle Dynamic Control", "740", "760", "N_H60A_ABS-VDC", dtcReadCmd = "1902FF", verifiedForLive = false),
+            VehicleModuleSpec("1B", "DIFF_LOCK", "Rear Differential Lock", "75B", "77B", "N_H60A_DIFF_LOCK", dtcReadCmd = "1902FF", verifiedForLive = false),
+            VehicleModuleSpec("26", "BCM", "Body Control Module", "745", "765", "N_H60B_BCM", dtcReadCmd = "1902FF", verifiedForLive = false),
+            VehicleModuleSpec("27", "USM", "Underhood Switching Module", "74D", "76D", "N_H60B_USM", dtcReadCmd = "1902AF", verifiedForLive = false),
+            VehicleModuleSpec("29", "HVAC", "Climate Control", "744", "764", "N_H60B_HVAC", dtcReadCmd = "1902AF", verifiedForLive = false),
+            VehicleModuleSpec("2C", "AB-SRS", "Airbag / SRS Restraints", "752", "772", "N_H60B_AB-SRS", dtcReadCmd = "19020F", verifiedForLive = false),
+            VehicleModuleSpec("51", "METER", "Instrument Cluster", "743", "763", "N_H60A_METER", dtcReadCmd = "1902AF", verifiedForLive = false),
+            VehicleModuleSpec("6E", "TCM", "Transmission Control Module", "7E1", "7E9", "N_H60B_TCM", dtcReadCmd = "19020F", verifiedForLive = false)
         )
 
         val COMMAND_CATALOG = listOf(
-            // SID309 (7A)
+            // SID309 (7A) — exact hex macros from sid309_dpf_macros.txt & d23_deep_routines.txt
+            // All write/reset commands remain verifiedForLive=false (REPLAY_ONLY) until SID309 injector
+            // read backup DIDs are verified against full ECU XML.
             ClipCommandSpec(
                 id = "RZ012",
                 moduleAddrHex = "7A",
                 category = ClipCommandCategory.RZ,
-                name = "Reset DPF Differential Pressure Adaptation",
-                description = "Resets learned zero-offset adaptation (24FB / 24C2) after replacing DPF pressure sensor or hoses.",
-                hexSequence = listOf("10C0", "31010402", "1001"),
+                name = "Reset CSF Differential Pressure Sensor & Soot Offset",
+                description = "Exact sid309_dpf_macros.txt CSF differential pressure sensor Reset + d23_deep_routines.txt Reinit_DID_\$24C2 (10C0 -> 2E24970000 -> 2E24FD80000000 -> 2E24C27FFF -> 1081).",
+                hexSequence = listOf("10C0", "2E24970000", "2E24FD80000000", "2E24C27FFF", "1081"),
                 riskTier = RiskTier.SAFE_RESET,
                 requiresPreWriteBackup = true,
                 verifiedForLive = false
@@ -347,9 +373,9 @@ class ClipEngine(
                 id = "RZ005",
                 moduleAddrHex = "7A",
                 category = ClipCommandCategory.RZ,
-                name = "Reset Oil Dilution Counter (OCS)",
-                description = "Clears oil dilution percentage (211B) and oil-drain request flag after fresh engine oil change.",
-                hexSequence = listOf("10C0", "31010205", "1001"),
+                name = "Reset OCS Oil Dilution & After-Sales Oil Drain",
+                description = "Exact sid309_dpf_macros.txt OCS Writing 1/2 sequence (10C0 -> 2E211200 -> 2E211B0000 -> 2E211E00 -> 1081) after engine oil change.",
+                hexSequence = listOf("10C0", "2E211200", "2E211B0000", "2E211E00", "1081"),
                 riskTier = RiskTier.SAFE_RESET,
                 requiresPreWriteBackup = true,
                 verifiedForLive = false
@@ -358,9 +384,20 @@ class ClipEngine(
                 id = "RZ007",
                 moduleAddrHex = "7A",
                 category = ClipCommandCategory.RZ,
-                name = "Reset DPF Soot Mass (New Filter Only)",
-                description = "Resets soot mass counter (242C) strictly after physical DPF replacement or professional kiln clean.",
-                hexSequence = listOf("10C0", "31010301", "1001"),
+                name = "Reset CSF_component_5 (New DPF Replacement)",
+                description = "Exact sid309_dpf_macros.txt CSF_component_5 Reset macro reinitializing 2482/2483/2484/2488/2497/2499/24A5/24FD strictly after physical DPF replacement.",
+                hexSequence = listOf(
+                    "10C0",
+                    "2E24820000",
+                    "2E24830000",
+                    "2E24840000",
+                    "2E24880000",
+                    "2E24970000",
+                    "2E249900",
+                    "2E24A50000",
+                    "2E24FD80000000",
+                    "1081"
+                ),
                 riskTier = RiskTier.DANGEROUS_CODING,
                 requiresPreWriteBackup = true,
                 verifiedForLive = false
@@ -369,9 +406,9 @@ class ClipEngine(
                 id = "AC014",
                 moduleAddrHex = "7A",
                 category = ClipCommandCategory.AC,
-                name = "Actuate Low-Pressure EGR Valve Sweep",
-                description = "Commands LP-EGR actuator open/close sweep to verify valve travel and feedback voltage.",
-                hexSequence = listOf("10C0", "2F041003FF", "1001"),
+                name = "Actuate Low-Pressure EGR Valve (\$30 51)",
+                description = "Exact sid309_dpf_macros.txt Output Control (\$30) for Output Temporary Control 0x51 (Low pressure EGR): Start (305100), Status (305101), Stop (305111).",
+                hexSequence = listOf("10C0", "305100", "305101", "305111", "1081"),
                 riskTier = RiskTier.ACTUATOR,
                 requiresPreWriteBackup = false,
                 verifiedForLive = false
@@ -380,9 +417,9 @@ class ClipEngine(
                 id = "VP010",
                 moduleAddrHex = "7A",
                 category = ClipCommandCategory.VP,
-                name = "Verify / Re-Snapshot Injector IMA Codes",
-                description = "Reads and archives replay fixture injector calibration DIDs (2701-2704 — REPLAY_ONLY until verified against ECU XML).",
-                hexSequence = listOf("222701", "222702", "222703", "222704"),
+                name = "Snapshot Injector I2C & Factory ICVA 0km DIDs",
+                description = "Reads SID309 I2C data (FD0D-FD10) & Factory ICVA 0km ASCII (FE61-FE64) from d23_deep_routines.txt (REPLAY_ONLY until DataRead response layouts are confirmed).",
+                hexSequence = listOf("22FD0D", "22FD0E", "22FD0F", "22FD10", "22FE61", "22FE62", "22FE63", "22FE64"),
                 riskTier = RiskTier.SAFE_RESET,
                 requiresPreWriteBackup = false,
                 verifiedForLive = false
@@ -391,9 +428,9 @@ class ClipEngine(
                 id = "SC001",
                 moduleAddrHex = "7A",
                 category = ClipCommandCategory.SC,
-                name = "Guided DPF Stationary Regeneration",
-                description = "Interactive scenario checking coolant, soot load, and authorization flags before optional regen routine.",
-                hexSequence = listOf("222001", "22242C", "2225AE"),
+                name = "Guided DPF Stationary Regeneration (\$31 0D)",
+                description = "Interactive scenario checking coolant, soot load, auth bit (2225AE), and state (222434) before StartRoutineByLocalIdentifier 0x0D (310D00 / 320D00).",
+                hexSequence = listOf("222001", "22242C", "2225AE", "222434"),
                 riskTier = RiskTier.ACTUATOR,
                 requiresPreWriteBackup = true,
                 linkedScenarioId = "sc_dpf_regen",
@@ -404,58 +441,46 @@ class ClipEngine(
                 moduleAddrHex = "7A",
                 category = ClipCommandCategory.EXTENDED,
                 name = "Clear SID309 Fault Memory Only",
-                description = "Sends UDS ClearDiagnosticInformation (14FFFFFF) strictly to SID309 (7E0) after armed confirmation.",
+                description = "Sends verified ClearDiagnosticInformation.All (14FFFFFF from d23_deep_routines.txt) strictly to SID309 (7E0/7E8) after armed confirmation.",
                 hexSequence = listOf("14FFFFFF"),
                 riskTier = RiskTier.DTC_CLEAR,
                 requiresPreWriteBackup = false,
                 verifiedForLive = true
             ),
-            // 4WD (1E)
-            ClipCommandSpec(
-                id = "RZ_4WD_01",
-                moduleAddrHex = "1E",
-                category = ClipCommandCategory.RZ,
-                name = "Reset 4WD Transfer Case Self-Shut Counter",
-                description = "Clears shift actuator self-shut fault state after verifying transfer case motor harness.",
-                hexSequence = listOf("10C0", "31010101", "1001"),
-                riskTier = RiskTier.SAFE_RESET,
-                requiresPreWriteBackup = true,
-                verifiedForLive = false
-            ),
+            // Secondary N_H60A / N_H60B modules: 14FFFFFF clear is REPLAY_ONLY until module 11-bit CAN TX/RX headers
+            // are verified via V5ecu.zip db.json (absent from d23_ecu_report.txt & d23_deep_routines.txt).
             ClipCommandSpec(
                 id = "EXT_CLR_1E",
                 moduleAddrHex = "1E",
                 category = ClipCommandCategory.EXTENDED,
                 name = "Clear 4WD (1E) Fault Memory Only",
-                description = "Clears DTCs (including P181B) strictly on N_H60A_4WD (746) after armed confirmation.",
+                description = "Sends 14FFFFFF (sid309_full_spec.txt §2) to N_H60A_4WD (addr 1E). REPLAY_ONLY until CAN TX/RX header is confirmed via V5ecu.zip.",
                 hexSequence = listOf("14FFFFFF"),
                 riskTier = RiskTier.DTC_CLEAR,
                 requiresPreWriteBackup = false,
-                verifiedForLive = true
+                verifiedForLive = false
             ),
-            // ABS-VDC (01)
             ClipCommandSpec(
                 id = "EXT_CLR_01",
                 moduleAddrHex = "01",
                 category = ClipCommandCategory.EXTENDED,
                 name = "Clear ABS-VDC (01) Fault Memory Only",
-                description = "Clears stored faults on ABS-VDC (740) after armed confirmation.",
+                description = "Sends 14FFFFFF (sid309_full_spec.txt §2) to ABS-VDC (addr 01). REPLAY_ONLY until CAN TX/RX header is confirmed via V5ecu.zip.",
                 hexSequence = listOf("14FFFFFF"),
                 riskTier = RiskTier.DTC_CLEAR,
                 requiresPreWriteBackup = false,
-                verifiedForLive = true
+                verifiedForLive = false
             ),
-            // BCM (26)
             ClipCommandSpec(
                 id = "EXT_CLR_26",
                 moduleAddrHex = "26",
                 category = ClipCommandCategory.EXTENDED,
                 name = "Clear BCM (26) Fault Memory Only",
-                description = "Clears stored faults on BCM (745) after armed confirmation.",
+                description = "Sends 14FFFFFF to BCM (addr 26). REPLAY_ONLY until CAN TX/RX header & BCM clear service are confirmed via V5ecu.zip.",
                 hexSequence = listOf("14FFFFFF"),
                 riskTier = RiskTier.DTC_CLEAR,
                 requiresPreWriteBackup = false,
-                verifiedForLive = true
+                verifiedForLive = false
             )
         )
     }

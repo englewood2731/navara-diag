@@ -52,7 +52,8 @@ data class DdtEcuSpec(
     val txHeader: String,
     val rxFilter: String,
     val source: String, // "Built-In Verified" or "Imported V5ecu.zip"
-    val screens: List<DdtScreenSpec>
+    val screens: List<DdtScreenSpec>,
+    val verifiedForLive: Boolean = false
 )
 
 data class DecodedDdtField(
@@ -178,7 +179,7 @@ class DdtEngine(
             oldRawHex = oldDataHex,
             writeCommandHex = "2E$did$newDataHex",
             riskTier = RiskTier.DANGEROUS_CODING,
-            verifiedForLive = field.verifiedForLive
+            verifiedForLive = ecu.verifiedForLive && field.verifiedForLive
         )
     }
 
@@ -195,8 +196,8 @@ class DdtEngine(
         val target = ElmWorker.EcuTarget(ecu.txHeader, ecu.rxFilter, flowControl = true)
 
         // Hard REPLAY_ONLY guard before touching bus or taking snapshots on live hardware
-        if (!dryRun.verifiedForLive && worker.isLiveTransport) {
-            val msg = "REPLAY_ONLY: DDT write '${dryRun.fieldName}' (${dryRun.writeCommandHex}) is not verified for live hardware."
+        if ((!dryRun.verifiedForLive || !ecu.verifiedForLive) && worker.isLiveTransport) {
+            val msg = "REPLAY_ONLY: DDT write '${dryRun.fieldName}' (${dryRun.writeCommandHex}) on ${ecu.name} is not verified for live hardware."
             worker.recordReplayOnlyBlock(ecu.txHeader, dryRun.writeCommandHex, msg)
             throw com.example.transport.ReplayOnlyCommandException(dryRun.writeCommandHex, msg)
         }
@@ -519,7 +520,8 @@ class DdtEngine(
                 else -> "7E8"
             },
             source = "Imported V5ecu.zip",
-            screens = screens
+            screens = screens,
+            verifiedForLive = dbHeaders != null || isSid309
         )
     }.getOrNull()
 
@@ -621,13 +623,15 @@ class DdtEngine(
         }
 
         val BUILTIN_REPLAY_ONLY_WRITABLE_DIDS = setOf(
-            "F187", "242C", "24FB", "2432", "211B", "2558", "24C2"
+            "2112", "211B", "211E", "212A", "212B",
+            "2497", "2499", "24A5", "24C2", "24FB", "24FD", "2558", "255F"
         )
 
         /**
-         * Verified SID309 Combustion Mode (222056, low nibble A&15).
+         * Verified SID309 Combustion Mode (222056, low nibble A&15) from sid309_full_spec.txt.
          */
         val COMBUSTION_MODE_ENUM = mapOf(
+            0 to "Reserved",
             1 to "Regular",
             2 to "Start Regen",
             3 to "DPF Regen",
@@ -639,7 +643,24 @@ class DdtEngine(
         )
 
         /**
-         * Built-in verified Navara D23 SID309 + N_H60A_4WD DDT screens matching SPEC.md §2.3.
+         * Verified SID309 After-Sales Diagnosis Regen State (222434, bits=3) from sid309_full_spec.txt.
+         */
+        val AFTER_SALES_REGEN_STATE_ENUM = mapOf(
+            0 to "Wait",
+            1 to "Heating",
+            2 to "Regeneration",
+            3 to "Cooling",
+            4 to "Success",
+            5 to "Failure"
+        )
+
+        /**
+         * Built-in Navara D23 SID309 + N_H60A_4WD DDT screens strictly verified against
+         * sid309_full_spec.txt, sid309_dpf_macros.txt, and d23_deep_routines.txt.
+         *
+         * Read-only DIDs (F187, 242C, 2432) are strictly writable=false.
+         * Real 2E writable DIDs (212A, 212B, 2497, 24C2, 24FB, 211B, 211E, 2558) remain
+         * verifiedForLive=false (REPLAY_ONLY) until SID309 injector backup read DIDs are confirmed.
          */
         fun buildVerifiedDefaultEcus(): List<DdtEcuSpec> = listOf(
             DdtEcuSpec(
@@ -648,6 +669,7 @@ class DdtEngine(
                 txHeader = "7E0",
                 rxFilter = "7E8",
                 source = "Built-In Verified",
+                verifiedForLive = true,
                 screens = listOf(
                     DdtScreenSpec(
                         id = "sid309_fap_state",
@@ -662,6 +684,7 @@ class DdtEngine(
                             DdtFieldSpec("Temperature downstream CSF (Post-DPF)", "2441", firstByte = 4, bitsCount = 16, offset = -2730.0, divideBy = 10.0, unit = "°C"),
                             DdtFieldSpec("Differential pressure (2542)", "2542", firstByte = 4, bitsCount = 16, offset = -32768.0, unit = "hPa"),
                             DdtFieldSpec("Combustion mode", "2056", firstByte = 4, bitOffset = 4, bitsCount = 4, enumValues = COMBUSTION_MODE_ENUM),
+                            DdtFieldSpec("After-sales regen state (2434)", "2434", firstByte = 4, bitOffset = 5, bitsCount = 3, enumValues = AFTER_SALES_REGEN_STATE_ENUM),
                             DdtFieldSpec("Distance since last regeneration", "2558", firstByte = 4, bitsCount = 16, unit = "km"),
                             DdtFieldSpec("Post-injection fuel quantity", "280D", firstByte = 4, bitsCount = 16, divideBy = 100.0, unit = "mg/strk")
                         )
@@ -687,7 +710,7 @@ class DdtEngine(
                         buttons = emptyList(), // 0 buttons => READ-ONLY
                         fields = listOf(
                             DdtFieldSpec("Current oil dilution rate", "211B", firstByte = 4, bitsCount = 16, divideBy = 655.35, unit = "%"),
-                            DdtFieldSpec("Oil drain requested", "211E", firstByte = 4, bitOffset = 7, bitsCount = 1, enumValues = mapOf(0 to "No", 1 to "Requested")),
+                            DdtFieldSpec("Oil drain requested", "211E", firstByte = 4, bitOffset = 7, bitsCount = 1, enumValues = mapOf(0 to "Deactivated", 1 to "Activated")),
                             DdtFieldSpec("Oil soot rate", "3439", firstByte = 4, bitsCount = 8, step = 0.1, unit = "%"),
                             DdtFieldSpec("Regen starts since oil drain", "25A3", firstByte = 4, bitsCount = 16),
                             DdtFieldSpec("Regen interrupts since oil drain", "25A4", firstByte = 4, bitsCount = 16)
@@ -709,70 +732,55 @@ class DdtEngine(
                         id = "sid309_regen_fap_rw",
                         category = "FAP",
                         name = "[FAP] Regeneration FAP",
-                        buttons = listOf("Write CSF Setpoint", "Reset DiffP Adaptation"),
+                        buttons = listOf("Write"),
                         fields = listOf(
-                            DdtFieldSpec("CSF upstream temperature setpoint", "2432", firstByte = 4, bitsCount = 16, offset = -2730.0, divideBy = 10.0, unit = "°C", writable = true),
-                            DdtFieldSpec("DPF DiffP adaptation offset (24FB)", "24FB", firstByte = 4, bitsCount = 16, offset = -32768.0, unit = "hPa", writable = true),
-                            DdtFieldSpec("Soot mass in CSF", "242C", firstByte = 4, bitsCount = 16, divideBy = 100.0, unit = "g", writable = true),
-                            DdtFieldSpec("Stationary regen authorized", "25AE", firstByte = 4, bitOffset = 7, bitsCount = 1, enumValues = mapOf(0 to "No", 1 to "Authorized"))
+                            DdtFieldSpec("OBD request of active combustion mode", "212A", firstByte = 4, bitOffset = 4, bitsCount = 4, enumValues = COMBUSTION_MODE_ENUM, writable = true, verifiedForLive = false),
+                            DdtFieldSpec("OBD combustion mode request boolean", "212B", firstByte = 4, bitOffset = 7, bitsCount = 1, enumValues = mapOf(0 to "Off", 1 to "Requested"), writable = true, verifiedForLive = false),
+                            DdtFieldSpec("Post-treatment mode requirement (2053)", "2053", firstByte = 4, bitOffset = 4, bitsCount = 4, enumValues = COMBUSTION_MODE_ENUM, writable = false),
+                            DdtFieldSpec("Stationary regen authorized (25AE)", "25AE", firstByte = 4, bitOffset = 7, bitsCount = 1, enumValues = mapOf(0 to "Soot too high", 1 to "Authorized"), writable = false)
+                        )
+                    ),
+                    DdtScreenSpec(
+                        id = "sid309_csf_diffp_rw",
+                        category = "Reinitialisation",
+                        name = "[Reinit] CSF differential pressure sensor",
+                        buttons = listOf("Write", "Reset"),
+                        fields = listOf(
+                            DdtFieldSpec("Estimated soot mass offset (cold start, 2497)", "2497", firstByte = 4, bitsCount = 16, divideBy = 100.0, unit = "g", writable = true, verifiedForLive = false),
+                            DdtFieldSpec("Memorised diffP offset (24C2)", "24C2", firstByte = 4, bitsCount = 16, offset = -32768.0, unit = "mbar", writable = true, verifiedForLive = false),
+                            DdtFieldSpec("CSF diffP adaptation offset (24FB)", "24FB", firstByte = 4, bitsCount = 16, offset = -32768.0, unit = "hPa", writable = true, verifiedForLive = false),
+                            DdtFieldSpec("Soot mass in CSF (read-only)", "242C", firstByte = 4, bitsCount = 16, divideBy = 100.0, unit = "g", writable = false),
+                            DdtFieldSpec("CSF upstream temp setpoint (read-only)", "2432", firstByte = 4, bitsCount = 16, offset = -2730.0, divideBy = 10.0, unit = "°C", writable = false)
                         )
                     ),
                     DdtScreenSpec(
                         id = "sid309_ocs_writing",
                         category = "OCS",
-                        name = "[OCS] OCS - Writing 1",
-                        buttons = listOf("Write Oil Dilution Rate"),
+                        name = "[OCS] OCS - Writing 2",
+                        buttons = listOf("Write \$211B", "Write \$211E"),
                         fields = listOf(
-                            DdtFieldSpec("Current oil dilution rate", "211B", firstByte = 4, bitsCount = 16, divideBy = 655.35, unit = "%", writable = true),
-                            DdtFieldSpec("Distance since last regeneration", "2558", firstByte = 4, bitsCount = 16, unit = "km", writable = true)
-                        )
-                    ),
-                    DdtScreenSpec(
-                        id = "sid309_mfma",
-                        category = "Supplier Data",
-                        name = "[Supplier Data] MFMA",
-                        buttons = listOf("Reset MFMA Adaptation"),
-                        fields = listOf(
-                            DdtFieldSpec("Main injection quantity", "2809", firstByte = 4, bitsCount = 16, divideBy = 100.0, unit = "mg/strk"),
-                            DdtFieldSpec("Post-injection quantity", "280D", firstByte = 4, bitsCount = 16, divideBy = 100.0, unit = "mg/strk"),
-                            DdtFieldSpec("DPF DiffP adaptation offset (24C2)", "24C2", firstByte = 4, bitsCount = 16, offset = -32768.0, unit = "mbar", writable = true)
-                        )
-                    ),
-                    DdtScreenSpec(
-                        id = "sid309_cyl_bal",
-                        category = "Supplier Data",
-                        name = "[Supplier Data] Cylinder Balancing",
-                        buttons = listOf("Write Cylinder Trim"),
-                        fields = listOf(
-                            DdtFieldSpec("Mass Air Flow", "2412", firstByte = 4, bitsCount = 16, divideBy = 10.0, unit = "mg/strk"),
-                            DdtFieldSpec("Engine coolant temperature", "2001", firstByte = 4, bitsCount = 16, step = 0.1, offset = -273.0, unit = "°C")
+                            DdtFieldSpec("Current oil dilution rate (211B)", "211B", firstByte = 4, bitsCount = 16, divideBy = 655.35, unit = "%", writable = true, verifiedForLive = false),
+                            DdtFieldSpec("Oil drain requested (211E)", "211E", firstByte = 4, bitOffset = 7, bitsCount = 1, enumValues = mapOf(0 to "Deactivated", 1 to "Activated"), writable = true, verifiedForLive = false),
+                            DdtFieldSpec("Distance since last regeneration (2558)", "2558", firstByte = 4, bitsCount = 16, unit = "km", writable = true, verifiedForLive = false)
                         )
                     )
                 )
             ),
             DdtEcuSpec(
-                fileName = "N_H60A_4WD_V1.2.json",
-                name = "N_H60A_4WD (All-Mode 4x4, Addr 1E)",
+                fileName = "N_H60A_4WD_20170606_20170614T101033.json",
+                name = "N_H60A_4WD (All-Mode 4x4, Addr 1E • Header Unverified)",
                 txHeader = "746",
                 rxFilter = "766",
-                source = "Built-In Verified",
+                source = "Built-In (Replay Header)",
+                verifiedForLive = false,
                 screens = listOf(
                     DdtScreenSpec(
                         id = "h60a_4wd_id",
                         category = "Identification",
                         name = "[4WD] Module Identification",
-                        buttons = emptyList(),
+                        buttons = emptyList(), // Strictly READ-ONLY (F187 is never writable)
                         fields = listOf(
-                            DdtFieldSpec("ECU Part Number Byte 1", "F187", firstByte = 4, bitsCount = 8)
-                        )
-                    ),
-                    DdtScreenSpec(
-                        id = "h60a_4wd_cal",
-                        category = "Calibration",
-                        name = "[4WD] Transfer Case Actuator Reset",
-                        buttons = listOf("Reset Transfer Case Position"),
-                        fields = listOf(
-                            DdtFieldSpec("ECU Part Number Byte 1", "F187", firstByte = 4, bitsCount = 8, writable = true)
+                            DdtFieldSpec("ECU Part Number Byte 1 (read-only)", "F187", firstByte = 4, bitsCount = 8, writable = false)
                         )
                     )
                 )

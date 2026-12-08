@@ -252,6 +252,9 @@ fun DdtScreen(
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                     ReadOnlyBadge(selectedScreen.readOnly)
+                                    if (!selectedEcu.verifiedForLive) {
+                                        ReplayOnlyBadge(verifiedForLive = false)
+                                    }
                                 }
                                 Text(
                                     text = "Category: ${selectedScreen.category} • CAN ${selectedEcu.txHeader}/${selectedEcu.rxFilter}",
@@ -303,7 +306,7 @@ fun DdtScreen(
                                                 color = MaterialTheme.colorScheme.onSurface
                                             )
                                             if (!selectedScreen.readOnly && field.spec.writable) {
-                                                ReplayOnlyBadge(field.spec.verifiedForLive)
+                                                ReplayOnlyBadge(selectedEcu.verifiedForLive && field.spec.verifiedForLive)
                                             }
                                         }
                                         Text(

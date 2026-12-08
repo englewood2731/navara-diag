@@ -121,8 +121,8 @@ class SafetyGate(
 
         // Explicitly block dangerous/write/session services while locked
         if (service in EXPLICITLY_BLOCKED_SERVICES) {
-            // Only UDS Default Session 1001 is safe; 10C0 / 1003 / 1002 etc. are blocked
-            if (service == "10" && cmd == "1001") {
+            // Only Default Session (1001 UDS / 1081 SID309 KWP) is safe; 10C0 / 1085 / 1003 / 1002 are blocked
+            if (service == "10" && (cmd == "1001" || cmd == "1081")) {
                 return true
             }
             return false
