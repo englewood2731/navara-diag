@@ -1,0 +1,24 @@
+[server]
+host = "0.0.0.0"
+port = 8000
+
+[safety]
+default_arm_ttl_sec = 120
+max_arm_ttl_sec = 300
+
+[transport]
+# Options: "replay://default", "tcp://192.168.50.XX:35000", "serial:///dev/rfcomm0"
+default_uri = "replay://default"
+timeout_sec = 3.0
+
+[vehicle]
+project = "X60B"
+primary_ecu = "SID309_87_700_88_820_V01_20170210T140447.json"
+
+[paths]
+ddt_archive = "data/ddt/V5ecu.zip"
+clip_db_dir = "data/clip"
+pyren3_dir = "vendor/pyren3"
+dumps_dir = "data/dumps"
+logs_dir = "data/logs"
+presets_dir = "presets"

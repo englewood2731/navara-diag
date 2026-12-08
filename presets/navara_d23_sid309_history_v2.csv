@@ -1,0 +1,76 @@
+Name,ShortName,ModeAndPID,Equation,Min Value,Max Value,Units,Header
+SID309 Odometer,Odo,222006,A*65536+B*256+C,0,500000,km,7E0
+SID309 Odometer at Last Regen Start,LastReg km,2225AD,A*65536+B*256+C,0,500000,km,7E0
+SID309 Time Since Last Regen End (min),SinceReg m,222557,(A*65536+B*256+C)/600,0,10000,min,7E0
+SID309 Duration of Last Regen,LastReg s,222487,(A*256+B)/10,0,3600,s,7E0
+SID309 Elapsed Time Since Last Regen (2488),ElapReg s,222488,A*256+B,0,65535,s,7E0
+SID309 Regen Success Total (2481),RegOK Tot,222481,A,0,255,,7E0
+SID309 Regen Success Cold,RegOK Cold,222482,A*256+B,0,5000,,7E0
+SID309 Regen Success Medium,RegOK Med,222483,A*256+B,0,5000,,7E0
+SID309 Regen Success Hot,RegOK Hot,222484,A*256+B,0,5000,,7E0
+SID309 Regen Fails Since Last Success,Reg Fails,222485,A,0,255,,7E0
+SID309 Regen Low-Burn Fails (255E),LowBurn F,22255E,A*256+B,0,1000,,7E0
+SID309 Regen Starts Since Oil Drain,Starts Oil,2225A3,A*256+B,0,500,,7E0
+SID309 Regen Interrupts Since Oil Drain,Intrr Oil,2225A4,A*256+B,0,500,,7E0
+SID309 Regen Low-Eff Since Oil Drain,LowEff Oil,2225A5,A*256+B,0,500,,7E0
+SID309 Regen High-Eff Since Oil Drain,HiEff Oil,2225A7,A*256+B,0,500,,7E0
+SID309 Soot Load Speed Avg,Soot Rate,2224B2,A*0.002-0.15,-0.15,0.36,g/km,7E0
+SID309 Memorized Soot Left After Regen,MemSootAft,2224A5,(A*256+B)/100,0,60,g,7E0
+SID309 After-Regen Ref Soot Mass,RefSootAft,2224B1,(A*256+B)/100,0,60,g,7E0
+SID309 Combusted Soot End Threshold,End Thresh,2224A6,(A*256+B)/100,0,60,g,7E0
+SID309 Combusted Soot Partial Threshold,PartThresh,2224A7,(A*256+B)/100,0,60,g,7E0
+SID309 Aftersales Regen State,AS State,222434,A&7,0,5,,7E0
+SID309 Auth Stationary Regen (Soot OK),Auth Stat,2225AE,A&1,0,1,,7E0
+SID309 Auth Running Regen (Soot OK),Auth Run,2225B5,A&1,0,1,,7E0
+SID309 Oil Soot Rate (32-bit),OilSoot32,22211F,((SIGNED(A)+128)*16777216+B*65536+C*256+D)/858993459,0,10,%,7E0
+SID309 Oil Soot Potential Distance,OilSoot km,222287,((SIGNED(A)+128)*16777216+B*65536+C*256+D)/1000,0,50000,km,7E0
+SID309 Hist[00] Dist Between Regens,H00 Dist,22255A,S*256+T,0,3000,km,7E0
+SID309 Hist[00] Soot at Regen Start,H00 Soot,22255B,(S*256+T)*0.1,0,80,g,7E0
+SID309 Hist[00] Burnt Soot Ratio,H00 Burn,22255D,(S*256+T)*0.1,0,100,,7E0
+SID309 Hist[00] Start Reason,H00 Strt,2225A2,J&7,0,7,,7E0
+SID309 Hist[00] Stop Reason,H00 Stop,22255C,J&7,0,7,,7E0
+SID309 Hist[01] Dist Between Regens,H01 Dist,22255A,Q*256+R,0,3000,km,7E0
+SID309 Hist[01] Soot at Regen Start,H01 Soot,22255B,(Q*256+R)*0.1,0,80,g,7E0
+SID309 Hist[01] Burnt Soot Ratio,H01 Burn,22255D,(Q*256+R)*0.1,0,100,,7E0
+SID309 Hist[01] Start Reason,H01 Strt,2225A2,I&7,0,7,,7E0
+SID309 Hist[01] Stop Reason,H01 Stop,22255C,I&7,0,7,,7E0
+SID309 Hist[02] Dist Between Regens,H02 Dist,22255A,O*256+P,0,3000,km,7E0
+SID309 Hist[02] Soot at Regen Start,H02 Soot,22255B,(O*256+P)*0.1,0,80,g,7E0
+SID309 Hist[02] Burnt Soot Ratio,H02 Burn,22255D,(O*256+P)*0.1,0,100,,7E0
+SID309 Hist[02] Start Reason,H02 Strt,2225A2,H&7,0,7,,7E0
+SID309 Hist[02] Stop Reason,H02 Stop,22255C,H&7,0,7,,7E0
+SID309 Hist[03] Dist Between Regens,H03 Dist,22255A,M*256+N,0,3000,km,7E0
+SID309 Hist[03] Soot at Regen Start,H03 Soot,22255B,(M*256+N)*0.1,0,80,g,7E0
+SID309 Hist[03] Burnt Soot Ratio,H03 Burn,22255D,(M*256+N)*0.1,0,100,,7E0
+SID309 Hist[03] Start Reason,H03 Strt,2225A2,G&7,0,7,,7E0
+SID309 Hist[03] Stop Reason,H03 Stop,22255C,G&7,0,7,,7E0
+SID309 Hist[04] Dist Between Regens,H04 Dist,22255A,K*256+L,0,3000,km,7E0
+SID309 Hist[04] Soot at Regen Start,H04 Soot,22255B,(K*256+L)*0.1,0,80,g,7E0
+SID309 Hist[04] Burnt Soot Ratio,H04 Burn,22255D,(K*256+L)*0.1,0,100,,7E0
+SID309 Hist[04] Start Reason,H04 Strt,2225A2,F&7,0,7,,7E0
+SID309 Hist[04] Stop Reason,H04 Stop,22255C,F&7,0,7,,7E0
+SID309 Hist[05] Dist Between Regens,H05 Dist,22255A,I*256+J,0,3000,km,7E0
+SID309 Hist[05] Soot at Regen Start,H05 Soot,22255B,(I*256+J)*0.1,0,80,g,7E0
+SID309 Hist[05] Burnt Soot Ratio,H05 Burn,22255D,(I*256+J)*0.1,0,100,,7E0
+SID309 Hist[05] Start Reason,H05 Strt,2225A2,E&7,0,7,,7E0
+SID309 Hist[05] Stop Reason,H05 Stop,22255C,E&7,0,7,,7E0
+SID309 Hist[06] Dist Between Regens,H06 Dist,22255A,G*256+H,0,3000,km,7E0
+SID309 Hist[06] Soot at Regen Start,H06 Soot,22255B,(G*256+H)*0.1,0,80,g,7E0
+SID309 Hist[06] Burnt Soot Ratio,H06 Burn,22255D,(G*256+H)*0.1,0,100,,7E0
+SID309 Hist[06] Start Reason,H06 Strt,2225A2,D&7,0,7,,7E0
+SID309 Hist[06] Stop Reason,H06 Stop,22255C,D&7,0,7,,7E0
+SID309 Hist[07] Dist Between Regens,H07 Dist,22255A,E*256+F,0,3000,km,7E0
+SID309 Hist[07] Soot at Regen Start,H07 Soot,22255B,(E*256+F)*0.1,0,80,g,7E0
+SID309 Hist[07] Burnt Soot Ratio,H07 Burn,22255D,(E*256+F)*0.1,0,100,,7E0
+SID309 Hist[07] Start Reason,H07 Strt,2225A2,C&7,0,7,,7E0
+SID309 Hist[07] Stop Reason,H07 Stop,22255C,C&7,0,7,,7E0
+SID309 Hist[08] Dist Between Regens,H08 Dist,22255A,C*256+D,0,3000,km,7E0
+SID309 Hist[08] Soot at Regen Start,H08 Soot,22255B,(C*256+D)*0.1,0,80,g,7E0
+SID309 Hist[08] Burnt Soot Ratio,H08 Burn,22255D,(C*256+D)*0.1,0,100,,7E0
+SID309 Hist[08] Start Reason,H08 Strt,2225A2,B&7,0,7,,7E0
+SID309 Hist[08] Stop Reason,H08 Stop,22255C,B&7,0,7,,7E0
+SID309 Hist[09] Dist Between Regens,H09 Dist,22255A,A*256+B,0,3000,km,7E0
+SID309 Hist[09] Soot at Regen Start,H09 Soot,22255B,(A*256+B)*0.1,0,80,g,7E0
+SID309 Hist[09] Burnt Soot Ratio,H09 Burn,22255D,(A*256+B)*0.1,0,100,,7E0
+SID309 Hist[09] Start Reason,H09 Strt,2225A2,A&7,0,7,,7E0
+SID309 Hist[09] Stop Reason,H09 Stop,22255C,A&7,0,7,,7E0
