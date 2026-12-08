@@ -1,0 +1,8 @@
+{
+  "name": "Navara Diag",
+  "description": "Unified Android diagnostic suite for 2017 Nissan Navara D23 (SID309 / X60A-X60B) with SafetyGate read-only lock, live DPF telemetry, 10-regen forensics, X60B multi-module DTC scanner, CLIP operations, V5ecu.zip DDT browser with rollback, and interactive scenarios.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

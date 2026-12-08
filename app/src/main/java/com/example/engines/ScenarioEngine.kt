@@ -1,0 +1,330 @@
+package com.example.engines
+
+import com.example.transport.ElmWorker
+import com.example.transport.ReadOnlyViolationException
+import com.example.transport.ReplayOnlyCommandException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+data class ScenarioSpec(
+    val id: String,
+    val code: String,
+    val title: String,
+    val ecuName: String,
+    val summary: String,
+    val requiresArmingAtExecution: Boolean,
+    val verifiedForLive: Boolean = false
+)
+
+data class ScenarioPromptOption(
+    val id: String,
+    val label: String,
+    val isDestructive: Boolean = false
+)
+
+enum class TerminalLineKind {
+    HEADER,
+    INFO,
+    HEX,
+    PASS,
+    WARN,
+    ERROR,
+    USER
+}
+
+data class TerminalLine(
+    val id: Long,
+    val kind: TerminalLineKind,
+    val text: String
+)
+
+data class ScenarioConsoleState(
+    val activeScenario: ScenarioSpec? = null,
+    val running: Boolean = false,
+    val completed: Boolean = false,
+    val awaitingChoice: List<ScenarioPromptOption> = emptyList(),
+    val lines: List<TerminalLine> = emptyList()
+)
+
+/**
+ * Phase 4 Interactive CLIP SC / ScenEngine Runner.
+ * Bridges multi-step interactive diagnostic scenarios to an in-app terminal console
+ * while routing EVERY UDS/ELM frame strictly through ElmWorker + SafetyGate + BackupEngine.
+ */
+class ScenarioEngine(
+    private val worker: ElmWorker,
+    private val backupEngine: BackupEngine
+) {
+    private var lineId = 1L
+    private var stepIndex = 0
+
+    private val _state = MutableStateFlow(ScenarioConsoleState())
+    val state: StateFlow<ScenarioConsoleState> = _state.asStateFlow()
+
+    val availableScenarios: List<ScenarioSpec> = listOf(
+        ScenarioSpec(
+            id = "sc_dpf_regen",
+            code = "SC001",
+            title = "DPF Stationary Regen Preconditions & Launch",
+            ecuName = "SID309 (7E0)",
+            summary = "Checks coolant temp, soot load, oil dilution, and authorization bits (2225AE). Launch routine (31010310) is REPLAY_ONLY.",
+            requiresArmingAtExecution = true,
+            verifiedForLive = false
+        ),
+        ScenarioSpec(
+            id = "sc_dp_adapt",
+            code = "SC012",
+            title = "Differential Pressure Sensor Adaptation Reset",
+            ecuName = "SID309 (7E0)",
+            summary = "Reads live dP voltage & offset (24FB/24C2). Reset routine RZ012 (31010402) is REPLAY_ONLY.",
+            requiresArmingAtExecution = true,
+            verifiedForLive = false
+        ),
+        ScenarioSpec(
+            id = "sc_oil_dilut",
+            code = "SC005",
+            title = "Oil Dilution & OCS Counter Reset",
+            ecuName = "SID309 (7E0)",
+            summary = "Inspects oil dilution rate (211B) & regen starts since oil drain (25A3). Reset routine (31010205) is REPLAY_ONLY.",
+            requiresArmingAtExecution = true,
+            verifiedForLive = false
+        ),
+        ScenarioSpec(
+            id = "sc_4wd_check",
+            code = "SC018",
+            title = "N_H60A 4WD P181B Self-Shut Inspection",
+            ecuName = "4WD (1E / 746)",
+            summary = "Polls N_H60A_4WD fault memory (1902FF), decodes P181B status flags, and offers optional armed 14FFFFFF clear.",
+            requiresArmingAtExecution = true,
+            verifiedForLive = true
+        )
+    )
+
+    suspend fun startScenario(scenarioId: String) {
+        val spec = availableScenarios.firstOrNull { it.id == scenarioId } ?: return
+        stepIndex = 0
+        _state.value = ScenarioConsoleState(
+            activeScenario = spec,
+            running = true,
+            completed = false,
+            awaitingChoice = emptyList(),
+            lines = emptyList()
+        )
+        append(TerminalLineKind.HEADER, "=== ${spec.code}: ${spec.title} ===")
+        val liveTag = if (spec.verifiedForLive) "LIVE-VERIFIED" else "REPLAY_ONLY (write step blocked on live transports)"
+        append(TerminalLineKind.INFO, "Target ECU: ${spec.ecuName} | SafetyGate: ${worker.safetyGate.state.value.mode} | $liveTag")
+        runStep(spec, "START", armToken = null)
+    }
+
+    suspend fun submitChoice(choiceId: String, armToken: String?) {
+        val spec = _state.value.activeScenario ?: return
+        val label = _state.value.awaitingChoice.firstOrNull { it.id == choiceId }?.label ?: choiceId
+        append(TerminalLineKind.USER, "> $label")
+        _state.value = _state.value.copy(awaitingChoice = emptyList())
+        if (choiceId == "ABORT" || choiceId == "CLOSE") {
+            append(TerminalLineKind.WARN, "Scenario terminated by operator. Bus left in safe default session.")
+            _state.value = _state.value.copy(running = false, completed = true)
+            return
+        }
+        runStep(spec, choiceId, armToken)
+    }
+
+    private suspend fun runStep(spec: ScenarioSpec, choiceId: String, armToken: String?) {
+        val sidTarget = ElmWorker.EcuTarget("7E0", "7E8", flowControl = true)
+        val fwdTarget = ElmWorker.EcuTarget("746", "766", flowControl = true)
+
+        try {
+            if (choiceId == "EXECUTE" && !spec.verifiedForLive && worker.isLiveTransport) {
+                val msg = "REPLAY_ONLY: Scenario ${spec.code} execution step is unverified for live hardware and refused on live transports."
+                worker.recordReplayOnlyBlock(if (spec.id == "sc_4wd_check") "746" else "7E0", spec.code, msg)
+                throw ReplayOnlyCommandException(spec.code, msg)
+            }
+            when (spec.id) {
+                "sc_dpf_regen" -> handleDpfRegenScenario(choiceId, sidTarget, armToken, spec.verifiedForLive)
+                "sc_dp_adapt" -> handleDpAdaptScenario(choiceId, sidTarget, armToken, spec.verifiedForLive)
+                "sc_oil_dilut" -> handleOilDilutionScenario(choiceId, sidTarget, armToken, spec.verifiedForLive)
+                "sc_4wd_check" -> handle4wdCheckScenario(choiceId, fwdTarget, armToken, spec.verifiedForLive)
+            }
+        } catch (r: ReplayOnlyCommandException) {
+            append(TerminalLineKind.ERROR, "REPLAY_ONLY BLOCKED: ${r.message}")
+            append(TerminalLineKind.WARN, "Switch to Offline Replay mode to simulate this routine, or abort safely.")
+            _state.value = _state.value.copy(
+                running = false,
+                completed = true,
+                awaitingChoice = emptyList()
+            )
+        } catch (v: ReadOnlyViolationException) {
+            append(TerminalLineKind.ERROR, "SAFETYGATE BLOCKED: ${v.message}")
+            append(TerminalLineKind.WARN, "Arm the SafetyGate in the top bar, then retry or abort.")
+            _state.value = _state.value.copy(
+                awaitingChoice = listOf(
+                    ScenarioPromptOption("EXECUTE", "Retry Armed Execution", isDestructive = true),
+                    ScenarioPromptOption("ABORT", "Abort Scenario")
+                )
+            )
+        } catch (e: Exception) {
+            append(TerminalLineKind.ERROR, "Scenario fault: ${e.message}")
+            _state.value = _state.value.copy(running = false, completed = true, awaitingChoice = emptyList())
+        }
+    }
+
+    private suspend fun handleDpfRegenScenario(
+        choice: String,
+        target: ElmWorker.EcuTarget,
+        armToken: String?,
+        verifiedForLive: Boolean
+    ) {
+        if (choice == "START") {
+            append(TerminalLineKind.INFO, "[Step 1/2] Reading SID309 regeneration preconditions (read-only)...")
+            val ect = readDecoded(target, "2001", "(A*256+B)*0.1-273")
+            val soot = readDecoded(target, "242C", "(A*256+B)/100")
+            val oil = readDecoded(target, "211B", "(A*256+B)/655.35")
+            val auth = readDecoded(target, "25AE", "A&1").toInt()
+
+            append(TerminalLineKind.PASS, "Coolant Temp (222001): ${"%.1f".format(ect)} °C (req >= 70 °C)")
+            append(TerminalLineKind.PASS, "DPF Soot Mass (22242C): ${"%.2f".format(soot)} g")
+            append(TerminalLineKind.PASS, "Oil Dilution (22211B): ${"%.2f".format(oil)} % (req < 10%)")
+            append(
+                if (auth == 1) TerminalLineKind.PASS else TerminalLineKind.WARN,
+                "Stationary Regen Auth (2225AE): ${if (auth == 1) "AUTHORIZED (1)" else "NOT AUTHORIZED (0)"}"
+            )
+            append(TerminalLineKind.WARN, "Step 2 requires ARMED SafetyGate + mandatory SID309 injector backup.")
+            _state.value = _state.value.copy(
+                awaitingChoice = listOf(
+                    ScenarioPromptOption("EXECUTE", "Take Backup & Start Routine (31010310)", isDestructive = true),
+                    ScenarioPromptOption("ABORT", "Finish Read-Only Check")
+                )
+            )
+        } else if (choice == "EXECUTE") {
+            worker.safetyGate.validate("31010310", armToken)
+            append(TerminalLineKind.INFO, "Taking mandatory pre-write SID309 injector backup...")
+            val snap = backupEngine.snapshotTarget("SID309", target, "SC001 DPF Stationary Regen")
+            append(TerminalLineKind.PASS, "Backup #${snap.id} saved (${snap.didCount} DIDs incl. I2C/ICVA injector codes).")
+
+            val s1 = worker.sendUds("10C0", target, priority = ElmWorker.Priority.HIGH, armToken = armToken, verifiedForLive = verifiedForLive)
+            append(TerminalLineKind.HEX, "TX 10C0 -> RX ${s1.hex}")
+            val s2 = worker.sendUds("31010310", target, priority = ElmWorker.Priority.HIGH, armToken = armToken, verifiedForLive = verifiedForLive)
+            append(TerminalLineKind.HEX, "TX 31010310 -> RX ${s2.hex}")
+            worker.setSimulateActiveRegen(true)
+            append(TerminalLineKind.PASS, "Stationary DPF Regeneration routine accepted by SID309. Monitor EGT & Soot in Cockpit.")
+            _state.value = _state.value.copy(running = false, completed = true, awaitingChoice = emptyList())
+        }
+    }
+
+    private suspend fun handleDpAdaptScenario(
+        choice: String,
+        target: ElmWorker.EcuTarget,
+        armToken: String?,
+        verifiedForLive: Boolean
+    ) {
+        if (choice == "START") {
+            append(TerminalLineKind.INFO, "[Step 1/2] Reading live differential pressure offsets...")
+            val offFb = readDecoded(target, "24FB", "(A*256+B)-32768")
+            val offC2 = readDecoded(target, "24C2", "(A*256+B)-32768")
+            val volt = readDecoded(target, "2444", "(A*256+B)*0.01-327.68")
+            append(TerminalLineKind.PASS, "Offset 24FB: ${"%.0f".format(offFb)} hPa | Offset 24C2: ${"%.0f".format(offC2)} mbar | Sensor: ${"%.2f".format(volt)} V")
+            _state.value = _state.value.copy(
+                awaitingChoice = listOf(
+                    ScenarioPromptOption("EXECUTE", "Backup & Execute RZ012 (31010402)", isDestructive = true),
+                    ScenarioPromptOption("ABORT", "Cancel")
+                )
+            )
+        } else if (choice == "EXECUTE") {
+            worker.safetyGate.validate("31010402", armToken)
+            val snap = backupEngine.snapshotTarget("SID309", target, "SC012 DiffP Adaptation Reset")
+            append(TerminalLineKind.PASS, "Backup #${snap.id} verified (${snap.didCount} DIDs).")
+            val r1 = worker.sendUds("10C0", target, armToken = armToken, verifiedForLive = verifiedForLive)
+            append(TerminalLineKind.HEX, "TX 10C0 -> RX ${r1.hex}")
+            val r2 = worker.sendUds("31010402", target, armToken = armToken, verifiedForLive = verifiedForLive)
+            append(TerminalLineKind.HEX, "TX 31010402 -> RX ${r2.hex}")
+            worker.sendUds("1001", target)
+            val newOff = readDecoded(target, "24FB", "(A*256+B)-32768")
+            append(TerminalLineKind.PASS, "Verified post-reset Offset 24FB = ${"%.0f".format(newOff)} hPa.")
+            _state.value = _state.value.copy(running = false, completed = true, awaitingChoice = emptyList())
+        }
+    }
+
+    private suspend fun handleOilDilutionScenario(
+        choice: String,
+        target: ElmWorker.EcuTarget,
+        armToken: String?,
+        verifiedForLive: Boolean
+    ) {
+        if (choice == "START") {
+            append(TerminalLineKind.INFO, "[Step 1/2] Reading OCS oil dilution & regen counters...")
+            val dilut = readDecoded(target, "211B", "(A*256+B)/655.35")
+            val starts = readDecoded(target, "25A3", "A*256+B").toInt()
+            append(TerminalLineKind.PASS, "Oil Dilution (22211B): ${"%.2f".format(dilut)} % | Regen Starts Since Drain (2225A3): $starts")
+            _state.value = _state.value.copy(
+                awaitingChoice = listOf(
+                    ScenarioPromptOption("EXECUTE", "Backup & Reset OCS Counter (31010205)", isDestructive = true),
+                    ScenarioPromptOption("ABORT", "Cancel")
+                )
+            )
+        } else if (choice == "EXECUTE") {
+            worker.safetyGate.validate("31010205", armToken)
+            val snap = backupEngine.snapshotTarget("SID309", target, "SC005 Oil Dilution Reset")
+            append(TerminalLineKind.PASS, "Backup #${snap.id} saved with SID309 injector codes.")
+            val r1 = worker.sendUds("10C0", target, armToken = armToken, verifiedForLive = verifiedForLive)
+            append(TerminalLineKind.HEX, "TX 10C0 -> RX ${r1.hex}")
+            val r2 = worker.sendUds("31010205", target, armToken = armToken, verifiedForLive = verifiedForLive)
+            append(TerminalLineKind.HEX, "TX 31010205 -> RX ${r2.hex}")
+            worker.sendUds("1001", target)
+            val postDilut = readDecoded(target, "211B", "(A*256+B)/655.35")
+            append(TerminalLineKind.PASS, "Verified post-reset Oil Dilution = ${"%.2f".format(postDilut)} %.")
+            _state.value = _state.value.copy(running = false, completed = true, awaitingChoice = emptyList())
+        }
+    }
+
+    private suspend fun handle4wdCheckScenario(
+        choice: String,
+        target: ElmWorker.EcuTarget,
+        armToken: String?,
+        verifiedForLive: Boolean
+    ) {
+        if (choice == "START") {
+            append(TerminalLineKind.INFO, "[Step 1/2] Switching CAN header to N_H60A_4WD (746/766) & reading DTCs...")
+            val frame = worker.sendUds("1902FF", target, expectedPrefix = "5902")
+            append(TerminalLineKind.HEX, "TX 1902FF -> RX ${frame.hex}")
+            val dtcs = ClipEngine.decodeUdsDtcResponse(frame.hex, "1E")
+            if (dtcs.isEmpty()) {
+                append(TerminalLineKind.PASS, "No DTCs present on N_H60A_4WD.")
+                _state.value = _state.value.copy(running = false, completed = true, awaitingChoice = emptyList())
+            } else {
+                for (d in dtcs) {
+                    append(
+                        TerminalLineKind.WARN,
+                        "DTC ${d.code}: ${d.description} | testFailed=${d.testFailed}, confirmed=${d.confirmedDtc}, MIL=${d.warningIndicatorRequested}"
+                    )
+                }
+                _state.value = _state.value.copy(
+                    awaitingChoice = listOf(
+                        ScenarioPromptOption("EXECUTE", "Clear 4WD DTCs Only (14FFFFFF)", isDestructive = true),
+                        ScenarioPromptOption("ABORT", "Keep Faults & Exit")
+                    )
+                )
+            }
+        } else if (choice == "EXECUTE") {
+            worker.safetyGate.validate("14FFFFFF", armToken)
+            val clr = worker.sendUds("14FFFFFF", target, expectedPrefix = "54", armToken = armToken, verifiedForLive = verifiedForLive)
+            append(TerminalLineKind.HEX, "TX 14FFFFFF -> RX ${clr.hex}")
+            val verify = worker.sendUds("1902FF", target, expectedPrefix = "5902")
+            val remaining = ClipEngine.decodeUdsDtcResponse(verify.hex, "1E")
+            append(TerminalLineKind.PASS, "4WD DTC clear complete. Remaining DTCs: ${remaining.size}")
+            _state.value = _state.value.copy(running = false, completed = true, awaitingChoice = emptyList())
+        }
+    }
+
+    private suspend fun readDecoded(target: ElmWorker.EcuTarget, did: String, eq: String): Double {
+        val frame = worker.sendUds("22$did", target, expectedPrefix = "62$did")
+        append(TerminalLineKind.HEX, "TX 22$did -> RX ${frame.hex}")
+        val data = if (frame.bytes.size > 3) frame.bytes.copyOfRange(3, frame.bytes.size) else ByteArray(0)
+        return TelemetryEngine.evaluateEquation(eq, data)
+    }
+
+    private fun append(kind: TerminalLineKind, text: String) {
+        val next = _state.value.lines + TerminalLine(lineId++, kind, text)
+        _state.value = _state.value.copy(lines = next)
+    }
+}

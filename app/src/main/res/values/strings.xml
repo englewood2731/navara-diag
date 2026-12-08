@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Navara Diag</string>
+    <string name="vehicle_subtitle">D23 YS23 • SID309 • X60B</string>
+    <string name="nav_cockpit">Cockpit</string>
+    <string name="nav_modules">Modules</string>
+    <string name="nav_ddt">DDT</string>
+    <string name="nav_console">Console</string>
+    <string name="safety_read_only">READ-ONLY</string>
+    <string name="safety_armed_prefix">ARMED</string>
+    <string name="safety_disarm">DISARM</string>
+    <string name="action_connect">Connect</string>
+    <string name="action_disconnect">Disconnect</string>
+    <string name="action_wire_drawer">Wire Audit</string>
+    <string name="cd_safety_lock">Safety gate lock status</string>
+    <string name="cd_connection_status">ELM327 adapter connection status</string>
+    <string name="cd_wire_drawer">Toggle live hex wire audit drawer</string>
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_refresh">Refresh readings</string>
+    <string name="cd_import_file">Import diagnostic file</string>
+    <string name="cd_export_file">Export diagnostic file</string>
+</resources>

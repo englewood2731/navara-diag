@@ -1,0 +1,543 @@
+=== 1. ENUMERATED ROUTINES, RESETS & ACTUATORS ===
+
+[RoutineLocalIdentifierStart] (bytes=None, bits=None)
+  0x3      -> Fuel feed inhibition(Diesel)
+  0x4      -> Fuel feed inhibition(Gasoline)
+  0x5      -> Rail pressure test (Gasoline)
+  0x7      -> Static test
+  0x8      -> Catalyst (Gasoline)
+  0x9      -> Rail pressure test [Diesel)
+  0xA      -> Upstream Lambda sensor
+  0xB      -> Exhaust Fuel Injector Leakage
+  0xC      -> Run-Up test
+  0xD      -> FAP regeneration
+  0xE      -> Idle Speed target tuning function (increasing)
+  0xF      -> Idle Speed target tuning function (decreasing)
+  0x10     -> VVT After Sales
+  0x13     -> Reset of distance totalizer (archiT4)
+  0x21     -> Routine Monitool
+  0x22     -> Daimler FAP regeneration
+
+[RoutineEntryOption] (bytes=None, bits=None)
+  0x0      -> Start
+  0x1      -> Status
+
+[RoutineEntryStatus] (bytes=None, bits=None)
+  0x0      -> Routine not activated
+  0x1      -> In progress
+  0x2      -> Complete and OK
+  0x3      -> Complete and not OK
+  0x22     -> Negative response code
+
+[RoutineLocalIdentifierStop] (bytes=None, bits=None)
+  0x3      -> Fuel feed inhibition(Diesel)
+  0x4      -> Fuel feed inhibition(Gasoline)
+  0x5      -> Rail pressure test (Gasoline)
+  0x7      -> Static test
+  0x8      -> Catalyst (Gasoline)
+  0x9      -> Rail pressure test [Diesel)
+  0xA      -> Upstream Lambda sensor
+  0xB      -> Exhaust Fuel Injector Leakage
+  0xC      -> Run-Up test
+  0xD      -> FAP regeneration
+  0xE      -> Idle Speed target tuning function (increasing)
+  0xF      -> Idle Speed target tuning function (decreasing)
+  0x10     -> VVT After Sales
+  0x13     -> Reset of distance totalizer (archiT4)
+  0x21     -> Routine Monitool
+  0x22     -> Daimler FAP regeneration
+
+[RoutineExitOption] (bytes=None, bits=None)
+
+[RSA reset componant] (bytes=2, bits=16)
+
+[Supplier component reset] (bytes=2, bits=16)
+
+[Output Temporary Control List] (bytes=None, bits=None)
+  0x1      -> Electronic throttle (gazoline)
+  0x2      -> Fuel pump/Relay fuel pump
+  0x3      -> Relay FAN1
+  0x4      -> Relay FAN2
+  0x5      -> Electronic water pump for turbocharger cooling
+  0x6      -> Defrosting PTC
+  0x7      -> VVT control solenoid (intake)
+  0x8      -> Gazoline turbocharger command valve
+  0x9      -> Upstream oxygen lamda sensor (heater)
+  0x10     -> Downstream oxygen lamda sensor (heater)
+  0x11     -> Relay glow plug
+  0x12     -> EGR flap
+  0x13     -> Intake air throttle (diesel)
+  0x14     -> EGR cooling bypass solenoid
+  0x17     -> 5th injector diesel cutting valve
+  0x18     -> 5th injector
+  0x20     -> Canister drain valve
+  0x22     -> Flow actuator (VCV)
+  0x23     -> Rail pressure regulator (PCV)
+  0x24     -> O2 upper sensor heater
+  0x25     -> O2 lower sensor heater
+  0x26     -> Diesel turbocharger command valve
+  0x27     -> Relay clim. AC out
+  0x28     -> Gavage pump for 5th injector
+  0x29     -> Spark plug 1
+  0x30     -> Spark plug 2
+  0x31     -> Spark plug 3
+  0x32     -> Spark plug 4
+  0x35     -> Fuel injector 1
+  0x36     -> Fuel injector 2
+  0x37     -> Fuel injector 3
+  0x38     -> Fuel injector 4
+  0x41     -> Thermoplunger relay 1
+  0x42     -> Thermoplunger relay 2
+  0x43     -> Thermoplunger relay 3
+  0x44     -> PTC body heater relay 1
+  0x45     -> PTC body heater relay 2
+  0x46     -> PTC body heater relay 3
+  0x47     -> EGR water pump 1
+  0x48     -> EGR water pump 2
+  0x49     -> Additional tank pump
+  0x50     -> Electrovalve PWM of Additional Tank
+  0x51     -> Low pressure EGR
+  0x52     -> Exhaust throttle
+  0x53     -> Swirl throttle
+  0x5A     -> Coolant flow valve
+  0x5C     -> Commanded oil pump
+  0x5D     -> VVT control solenoid (exhaust)
+  0x5E     -> Controlled thermostat
+  0x5F     -> air flaps PWM command
+  0x61     -> Compressor bypass command
+  0x62     -> By-pass hp pwm command
+  0x63     -> Wired alternator load output
+  0x64     -> Drain cut valve
+  0x65     -> Fuel heater power Command
+  0x66     -> Fuel heater Relay command (G)
+  0x67     -> Water pump water charge command state
+  0x68     -> Back cooling fan request
+  0x69     -> PWM of fuel pump actuator
+  0x6A     -> Turbocharger (Compressor) ByPass Valve command status
+  0x6B     -> Electro-motorized Wastegate PWM position set point
+  0x6C     -> Electro-motorized Wastegate PWM command
+  0x6D     -> Motor driven fan setpoint
+  0x6E     -> Fuel heater relay command (D)
+  0x6F     -> Request for starter relay 1
+  0x70     -> Activation voltage stabilizer
+  0x71     -> Activation ICR
+  0x72     -> DCDC wakeup
+
+[Output Control Command] (bytes=None, bits=None)
+  0x0      -> Start temporary control
+  0x1      -> Status request
+  0x11     -> Stop
+
+[SessionName] (bytes=None, bits=None)
+  0x81     -> DefaultSession
+  0x85     -> ProgrammingSession
+  0x86     -> DevelopmentSession
+  0xC0     -> ExtendedDiagnosticSession
+  0xFA     -> Supplier session
+
+=== 2. KEY DPF / OCS / WARNING SCREEN DEFINITIONS ===
+
+================ !!!! Read before using the screen !!!! ================
+  LABELS:
+    This values must be filled manualy before writing
+    - The "REINITIALISATION" button permets to write the initialisation values of the component, in case of changing the part.
+    The values are automaticly initialised at the pressing of the button, no need to write a value in the associated
+    In the following screens you will find two buttons: Writing and  Reinitialisation.
+    - After reprogramming or ECU changing the button "WRITING" permets the writing of the values saved before
+
+================ Fap state ================
+  LABELS:
+    Engine
+    Global information
+    Turbo
+    Cata
+    FAP
+    New label
+    New label
+    Temp before turbo
+    New label
+    New label
+    New label
+    New label
+    New label
+    New label
+    Before CATA
+    New label
+    New label
+    New label
+    FAP
+    After FAP
+    Before FAP
+  DISPLAYS (32 items):
+    [OUT] Engine speed <- 222002 | DataRead.Engine speed
+    [OUT] Final indicated torque raw <- 222067 | DataRead.Final indicated torque raw
+    [OUT] Engine coolant temperature <- 222001 | DataRead.Engine coolant temperature
+    [OUT] Combustion mode <- 222056 | DataRead.Combustion mode
+    [OUT] Temperature before turbine <- 222439 | DataRead.Temperature before turbine
+    [OUT] Temperature before turbine setpoint <- 222438 | DataRead.Temperature before turbine setpoint
+    [OUT] Post injection quantity <- 22280D | DataRead.Post injection quantity
+    [OUT] Main injection advance <- 222808 | DataRead.Main injection advance
+    [OUT] Main injection quantity <- 222809 | DataRead.Main injection quantity
+    [OUT] CSF upstream temperature <- 222442 | DataRead.CSF upstream temperature
+    [OUT] Soot mass in CSF <- 22242C | DataRead.Soot mass in CSF
+    [OUT] CSF downstream temperature <- 222441 | DataRead.CSF downstream temperature
+    [OUT] Mass air flow <- 222412 | DataRead.Mass air flow
+    [OUT] Boost pressure <- 222401 | DataRead.Boost pressure
+    [OUT] Vehicle speed <- 222003 | DataRead.Vehicle speed
+    [OUT] CSF upstream temperature setpoint <- 222432 | DataRead.CSF upstream temperature setpoint
+    [OUT] Combustion mode <- 222056 | DataRead.Combustion mode
+    [OUT] Main injection quantity <- 222809 | DataRead.Main injection quantity
+    [OUT] Post injection quantity <- 22280D | DataRead.Post injection quantity
+    [OUT] Pre injection 1 quantity <- 22280A | DataRead.Pre injection 1 quantity
+    [OUT] Pre injection 2 quantity <- 22280B | DataRead.Pre injection 2 quantity
+    [OUT] CSF - Number of regeneration success <- 222481 | DataRead.CSF - Number of regeneration success
+    [OUT] CSF - Indicates the number of regeneration failures since the last sucess <- 222485 | DataRead.CSF - Indicates the number of regeneration failures since the last sucess
+    [OUT] Old requirement value of combustion mode <- 222054 | DataRead.Old requirement value of combustion mode
+    [OUT] Post-treatment requirement value of combustion mode <- 222053 | DataRead.Post-treatment requirement value of combustion mode
+    [OUT] CSF statemachine status for aftersale diagnosis regeneration <- 222434 | DataRead.CSF statemachine status for aftersale diagnosis regeneration
+    [OUT] Estimated soot mass left in CSF during regeneration <- 22242E | DataRead.Estimated soot mass left in CSF during regeneration
+    [OUT] CSF differential pressure before after-sales regeneration <- 222435 | DataRead.CSF differential pressure before after-sales regeneration
+    [OUT] CSF differential pressure after after-sales regeneration <- 222436 | DataRead.CSF differential pressure after after-sales regeneration
+    [OUT] Exhaust gas air mass flow for estimation of downstream pressure and temperature models <- 2224E2 | DataRead.Exhaust gas air mass flow for estimation of downstream pressure and temperature models
+    [OUT] CSF - Mass gaz flow in exhaust line <- 2224FA | DataRead.CSF - Mass gaz flow in exhaust line
+    [OUT] Catalyst exhaust gas 1 upstream temperature <- 2224F3 | DataRead.Catalyst exhaust gas 1 upstream temperature
+
+================ Regeneration FAP ================
+  LABELS:
+    Regeneration FAP
+  BUTTONS:
+    [BTN] Write
+      -> delay=0ms | 10C0                   | StartDiagnosticSession.ExtendedDiagnostic
+      -> delay=0ms | 2E212A00               | DataWrite.OBD request of active combustion mode
+      -> delay=0ms | 2E212B00               | DataWrite.Boolean indicates a request of combustion mode for OBD analysis
+  INPUTS:
+    [IN ] OBD request of active combustion mode -> 2E212A00 | DataWrite.OBD request of active combustion mode
+    [IN ] Boolean indicates a request of combustion mode for OBD analysis -> 2E212B00 | DataWrite.Boolean indicates a request of combustion mode for OBD analysis
+  DISPLAYS (3 items):
+    [OUT] OBD request of active combustion mode <- 22212A | DataRead.OBD request of active combustion mode
+    [OUT] Boolean indicates a request of combustion mode for OBD analysis <- 22212B | DataRead.Boolean indicates a request of combustion mode for OBD analysis
+    [OUT] Post-treatment requirement value of combustion mode <- 222053 | DataRead.Post-treatment requirement value of combustion mode
+
+================ Forced Regeneration ================
+  LABELS:
+    Forced Regeneration
+    Read data
+  BUTTONS:
+    [BTN] Write data
+      -> delay=0ms | 10C0                   | StartDiagnosticSession.ExtendedDiagnostic
+      -> delay=0ms | 2E24FD00000000         | DataWrite.Estimated soot mass (output of main integrator)
+      -> delay=0ms | 2E255F00               | DataWrite.Boolean indicating that the statemachine manual mode is on
+  INPUTS:
+    [IN ] Estimated soot mass (output of main integrator) -> 2E24FD00000000 | DataWrite.Estimated soot mass (output of main integrator)
+    [IN ] Boolean indicating that the statemachine manual mode is on -> 2E255F00 | DataWrite.Boolean indicating that the statemachine manual mode is on
+  DISPLAYS (6 items):
+    [OUT] Engine coolant temperature <- 222001 | DataRead.Engine coolant temperature
+    [OUT] Vehicle speed <- 222003 | DataRead.Vehicle speed
+    [OUT] Current gear engaged <- 222C04 | DataRead.Current gear engaged
+    [OUT] Combustion mode <- 222056 | DataRead.Combustion mode
+    [OUT] Estimated soot mass (output of main integrator) <- 2224FD | DataRead.Estimated soot mass (output of main integrator)
+    [OUT] Boolean indicating that the statemachine manual mode is on <- 22255F | DataRead.Boolean indicating that the statemachine manual mode is on
+
+================ CSF_component_5 ================
+  LABELS:
+    Write
+    Read
+    Final soot mass (g)
+  BUTTONS:
+    [BTN] Write
+      -> delay=0ms | 10C0                   | StartDiagnosticSession.ExtendedDiagnostic
+      -> delay=0ms | 222482                 | DataRead.CSF - Numer of regeneration success in cold condition
+      -> delay=0ms | 222483                 | DataRead.CSF - Number of regeneration success in medium thermal condition
+      -> delay=0ms | 222484                 | DataRead.CSF - Number of regeneration success in hot condition
+      -> delay=0ms | 2E24880000             | DataWrite.CSF - Elapsed time since the last regeneration
+      -> delay=0ms | 2E24B60000             | DataWrite.CSF - Useful distance for oil evaporation since last regeneration failure to allow regeneration
+      -> delay=0ms | 2E24EA000000           | DataWrite.CSF - Useful time for oil evaporation since last regeneration failure to allow regeneration
+      -> delay=0ms | 2E24970000             | DataWrite.CSF - Estimated soot mass offset for cold start conditions
+      -> delay=0ms | 2E249900               | DataWrite.CSF - Active calculation of the soot mass offset for cold start conditions
+      -> delay=0ms | 2E24A50000             | DataWrite.CSF - Memorized soot mass left in CSF after a regeneration
+      -> delay=0ms | 2E24FD00000000         | DataWrite.Estimated soot mass (output of main integrator)
+    [BTN] Reset
+      -> delay=0ms | 10C0                   | StartDiagnosticSession.ExtendedDiagnostic
+      -> delay=0ms | 2E24820000             | Reinit_DID_$2482
+      -> delay=0ms | 2E24830000             | Reinit_DID_$2483
+      -> delay=0ms | 2E24840000             | Reinit_DID_$2484
+      -> delay=0ms | 2E24880000             | Reinit_DID_$2488
+      -> delay=0ms | 2E24970000             | Reinit_DID_$2497
+      -> delay=0ms | 2E249900               | Reinit_DID_$2499
+      -> delay=0ms | 2E24A50000             | Reinit_DID_$24A5
+      -> delay=0ms | 2E24FD80000000         | Reinit_DID_$24FD
+  INPUTS:
+    [IN ] CSF - Numer of regeneration success in cold condition -> 2E24820000 | DataWrite.CSF - Numer of regeneration success in cold condition
+    [IN ] CSF - Number of regeneration success in medium thermal condition -> 2E24830000 | DataWrite.CSF - Number of regeneration success in medium thermal condition
+    [IN ] CSF - Number of regeneration success in hot condition -> 2E24840000 | DataWrite.CSF - Number of regeneration success in hot condition
+    [IN ] CSF - Elapsed time since the last regeneration -> 2E24880000 | DataWrite.CSF - Elapsed time since the last regeneration
+    [IN ] CSF - Useful distance for oil evaporation since last regeneration failure to allow regeneration -> 2E24B60000 | DataWrite.CSF - Useful distance for oil evaporation since last regeneration failure to allow regeneration
+    [IN ] CSF - Useful time for oil evaporation since last regeneration failure to allow regeneration -> 2E24EA000000 | DataWrite.CSF - Useful time for oil evaporation since last regeneration failure to allow regeneration
+    [IN ] CSF - Estimated soot mass offset for cold start conditions -> 2E24970000 | DataWrite.CSF - Estimated soot mass offset for cold start conditions
+    [IN ] CSF - Memorized soot mass left in CSF after a regeneration -> 2E24A50000 | DataWrite.CSF - Memorized soot mass left in CSF after a regeneration
+    [IN ] CSF - Active calculation of the soot mass offset for cold start conditions -> 2E249900 | DataWrite.CSF - Active calculation of the soot mass offset for cold start conditions
+    [IN ] Estimated soot mass (output of main integrator) -> 2E24FD00000000 | DataWrite.Estimated soot mass (output of main integrator)
+  DISPLAYS (12 items):
+    [OUT] CSF - Numer of regeneration success in cold condition <- 222482 | DataRead.CSF - Numer of regeneration success in cold condition
+    [OUT] CSF - Number of regeneration success in medium thermal condition <- 222483 | DataRead.CSF - Number of regeneration success in medium thermal condition
+    [OUT] CSF - Number of regeneration success in hot condition <- 222484 | DataRead.CSF - Number of regeneration success in hot condition
+    [OUT] CSF - Elapsed time since the last regeneration <- 222488 | DataRead.CSF - Elapsed time since the last regeneration
+    [OUT] CSF - Useful distance for oil evaporation since last regeneration failure to allow regeneration <- 2224B6 | DataRead.CSF - Useful distance for oil evaporation since last regeneration failure to allow regeneration
+    [OUT] CSF - Useful time for oil evaporation since last regeneration failure to allow regeneration <- 2224EA | DataRead.CSF - Useful time for oil evaporation since last regeneration failure to allow regeneration
+    [OUT] CSF - Vehicule distance stored at the maximum regeneration failure to disable regeneration in cold cond <- 2224B8 | DataRead.CSF - Vehicule distance stored at the maximum regeneration failure to disable regeneration in cold cond
+    [OUT] CSF - Estimated soot mass offset for cold start conditions <- 222497 | DataRead.CSF - Estimated soot mass offset for cold start conditions
+    [OUT] CSF - Time (corrected) for soot mass offset computation for cold start conditions since the last key on <- 222498 | DataRead.CSF - Time (corrected) for soot mass offset computation for cold start conditions since the last key on
+    [OUT] CSF - Memorized soot mass left in CSF after a regeneration <- 2224A5 | DataRead.CSF - Memorized soot mass left in CSF after a regeneration
+    [OUT] CSF - Active calculation of the soot mass offset for cold start conditions <- 222499 | DataRead.CSF - Active calculation of the soot mass offset for cold start conditions
+    [OUT] Estimated soot mass (output of main integrator) <- 2224FD | DataRead.Estimated soot mass (output of main integrator)
+
+================ CSF differential pressure sensor ================
+  LABELS:
+    Write
+    Read
+    Final soot mass (g)
+    Final soot mass (g)
+  BUTTONS:
+    [BTN] Write
+      -> delay=0ms | 10C0                   | StartDiagnosticSession.ExtendedDiagnostic
+      -> delay=0ms | 2E24970000             | DataWrite.CSF - Estimated soot mass offset for cold start conditions
+      -> delay=0ms | 2E24FD00000000         | DataWrite.Estimated soot mass (output of main integrator)
+    [BTN] Reset
+      -> delay=0ms | 10C0                   | StartDiagnosticSession.ExtendedDiagnostic
+      -> delay=0ms | 2E24970000             | Reinit_DID_$2497
+      -> delay=0ms | 2E24FD80000000         | Reinit_DID_$24FD
+  INPUTS:
+    [IN ] CSF - Estimated soot mass offset for cold start conditions -> 2E24970000 | DataWrite.CSF - Estimated soot mass offset for cold start conditions
+    [IN ] Estimated soot mass (output of main integrator) -> 2E24FD00000000 | DataWrite.Estimated soot mass (output of main integrator)
+  DISPLAYS (2 items):
+    [OUT] CSF - Estimated soot mass offset for cold start conditions <- 222497 | DataRead.CSF - Estimated soot mass offset for cold start conditions
+    [OUT] Estimated soot mass (output of main integrator) <- 2224FD | DataRead.Estimated soot mass (output of main integrator)
+
+================ Simplified Automate: soot mass ================
+  LABELS:
+    Simplified Automate: soot mass
+  BUTTONS:
+    [BTN] Write
+      -> delay=0ms | 10C0                   | StartDiagnosticSession.ExtendedDiagnostic
+      -> delay=0ms | 2E24970000             | DataWrite.CSF - Estimated soot mass offset for cold start conditions
+      -> delay=0ms | 2E24FD00000000         | DataWrite.Estimated soot mass (output of main integrator)
+      -> delay=0ms | 2E249900               | DataWrite.CSF - Active calculation of the soot mass offset for cold start conditions
+  INPUTS:
+    [IN ] Estimated soot mass (output of main integrator) -> 2E24FD00000000 | DataWrite.Estimated soot mass (output of main integrator)
+    [IN ] CSF - Estimated soot mass offset for cold start conditions -> 2E24970000 | DataWrite.CSF - Estimated soot mass offset for cold start conditions
+    [IN ] CSF - Active calculation of the soot mass offset for cold start conditions -> 2E249900 | DataWrite.CSF - Active calculation of the soot mass offset for cold start conditions
+  DISPLAYS (3 items):
+    [OUT] CSF - Estimated soot mass offset for cold start conditions <- 222497 | DataRead.CSF - Estimated soot mass offset for cold start conditions
+    [OUT] Estimated soot mass (output of main integrator) <- 2224FD | DataRead.Estimated soot mass (output of main integrator)
+    [OUT] CSF - Active calculation of the soot mass offset for cold start conditions <- 222499 | DataRead.CSF - Active calculation of the soot mass offset for cold start conditions
+
+================ OCS - Reading ================
+  LABELS:
+    Oil Wear Estimation Strategy
+  DISPLAYS (39 items):
+    [OUT] OWE - 4 last stored values of the oil drain type <- 222101 | DataRead.OWE - 4 last stored values of the oil drain type
+    [OUT] OWE - Total vehicle distance stored at the last pre-alert <- 222108 | DataRead.OWE - Total vehicle distance stored at the last pre-alert
+    [OUT] OWE - Number of remaining vehicle kilometers at the last key off <- 22210D | DataRead.OWE - Number of remaining vehicle kilometers at the last key off
+    [OUT] OWE - Number of engine revolutions since the last oil drain <- 22210E | DataRead.OWE - Number of engine revolutions since the last oil drain
+    [OUT] OWE - Internal number of the last oil drain <- 22210F | DataRead.OWE - Internal number of the last oil drain
+    [OUT] OWE - Total vehicle distance at the last oil drain <- 222110 | DataRead.OWE - Total vehicle distance at the last oil drain
+    [OUT] OWE - Last oil drain type <- 222111 | DataRead.OWE - Last oil drain type
+    [OUT] OWE - Oil temperature for oil wear estimation on previous engine off <- 222113 | DataRead.OWE - Oil temperature for oil wear estimation on previous engine off
+    [OUT] OWE - Boolean set if the first oil dilution threshold is passed <- 222114 | DataRead.OWE - Boolean set if the first oil dilution threshold is passed
+    [OUT] OWE - Current oil dilution rate for oil wear estimation <- 22211B | DataRead.OWE - Current oil dilution rate for oil wear estimation
+    [OUT] OWE - Rounded oil dilution potential meters <- 22211C | DataRead.OWE - Rounded oil dilution potential meters
+    [OUT] Total vehicle distance <- 222006 | DataRead.Total vehicle distance
+    [OUT] First start done <- 222047 | DataRead.First start done
+    [OUT] OWE - 4 last stored values of total distance vehicle for each oil drain.4 <- 222102 | DataRead.OWE - 4 last stored values of total distance vehicle for each oil drain
+    [OUT] OWE - 4 last stored values of total distance vehicle for each oil drain.3 <- 222102 | DataRead.OWE - 4 last stored values of total distance vehicle for each oil drain
+    [OUT] OWE - 4 last stored values of total distance vehicle for each oil drain.2 <- 222102 | DataRead.OWE - 4 last stored values of total distance vehicle for each oil drain
+    [OUT] OWE - 4 last stored values of total distance vehicle for each oil drain.1 <- 222102 | DataRead.OWE - 4 last stored values of total distance vehicle for each oil drain
+    [OUT] OWE - Vehicle kilometers memorisation trigger before rising edge <- 22211D | DataRead.OWE - Vehicle kilometers memorisation trigger before rising edge
+    [OUT] OWE - Oil drain requested by the strategy <- 22211E | DataRead.OWE - Oil drain requested by the strategy
+    [OUT] OWE - Oil soot rate <- 22211F | DataRead.OWE - Oil soot rate
+    [OUT] Current oil soot rate for oil wear estimation <- 222281 | DataRead.Current oil soot rate for oil wear estimation
+    [OUT] Rounded oil soot potential meters <- 222287 | DataRead.Rounded oil soot potential meters
+    [OUT] Oil potential kilometers during "one by one km" decrementation <- 22228E | DataRead.Oil potential kilometers during "one by one km" decrementation
+    [OUT] Type of initialisation when the state of the counter is "0" <- 22228F | DataRead.Type of initialisation when the state of the counter is "0"
+    [OUT] Type of initialisation when the state of the counter is "1" <- 222290 | DataRead.Type of initialisation when the state of the counter is "1"
+    [OUT] Type of initialisation when the state of the counter is "2" <- 222291 | DataRead.Type of initialisation when the state of the counter is "2"
+    [OUT] Type of initialisation when the state of the counter is "3" <- 222292 | DataRead.Type of initialisation when the state of the counter is "3"
+    [OUT] OWE - 4 last stored values of total number of engine revolutions for each oil drain.4 <- 222103 | DataRead.OWE - 4 last stored values of total number of engine revolutions for each oil drain
+    [OUT] OWE - 4 last stored values of total number of engine revolutions for each oil drain.3 <- 222103 | DataRead.OWE - 4 last stored values of total number of engine revolutions for each oil drain
+    [OUT] OWE - 4 last stored values of total number of engine revolutions for each oil drain.2 <- 222103 | DataRead.OWE - 4 last stored values of total number of engine revolutions for each oil drain
+    [OUT] OWE - 4 last stored values of total number of engine revolutions for each oil drain.1 <- 222103 | DataRead.OWE - 4 last stored values of total number of engine revolutions for each oil drain
+    [OUT] OWE - 4 last stored values of remaining potential kilometers for each oil drain.4 <- 222104 | DataRead.OWE - 4 last stored values of remaining potential kilometers for each oil drain
+    [OUT] OWE - 4 last stored values of remaining potential kilometers for each oil drain.3 <- 222104 | DataRead.OWE - 4 last stored values of remaining potential kilometers for each oil drain
+    [OUT] OWE - 4 last stored values of remaining potential kilometers for each oil drain.2 <- 222104 | DataRead.OWE - 4 last stored values of remaining potential kilometers for each oil drain
+    [OUT] OWE - 4 last stored values of remaining potential kilometers for each oil drain.1 <- 222104 | DataRead.OWE - 4 last stored values of remaining potential kilometers for each oil drain
+
+================ OCS - Writing 1 ================
+  LABELS:
+    Oil Wear Estimation Writing 1
+  BUTTONS:
+    [BTN] $2101
+      -> delay=0ms | 10C0                   | StartDiagnosticSession.ExtendedDiagnostic
+      -> delay=0ms | 2E210100               | DataWrite.OWE - 4 last stored values of the oil drain type
+    [BTN] $2102
+      -> delay=0ms | 10C0                   | StartDiagnosticSession.ExtendedDiagnostic
+      -> delay=0ms | 2E2102000000000000000000000000 | DataWrite.OWE - 4 last stored values of total distance vehicle for each oil drain
+    [BTN] $2103
+      -> delay=0ms | 10C0                   | StartDiagnosticSession.ExtendedDiagnostic
+      -> delay=0ms | 2E210300000000000000000000000000000000 | DataWrite.OWE - 4 last stored values of total number of engine revolutions for each oil drain
+    [BTN] $2104
+      -> delay=0ms | 10C0                   | StartDiagnosticSession.ExtendedDiagnostic
+      -> delay=0ms | 2E21040000000000000000 | DataWrite.OWE - 4 last stored values of remaining potential kilometers for each oil drain
+    [BTN] $2108
+      -> delay=0ms | 10C0                   | StartDiagnosticSession.ExtendedDiagnostic
+      -> delay=0ms | 2E2108000000           | DataWrite.OWE - Total vehicle distance stored at the last pre-alert
+    [BTN] $210D
+      -> delay=0ms | 10C0                   | StartDiagnosticSession.ExtendedDiagnostic
+      -> delay=0ms | 2E210D00000000         | DataWrite.OWE - Number of remaining vehicle kilometers at the last key off
+    [BTN] $210E
+      -> delay=0ms | 10C0                   | StartDiagnosticSession.ExtendedDiagnostic
+      -> delay=0ms | 2E210E00000000         | DataWrite.OWE - Number of engine revolutions since the last oil drain
+    [BTN] $210F
+      -> delay=0ms | 10C0                   | StartDiagnosticSession.ExtendedDiagnostic
+      -> delay=0ms | 2E210F00               | DataWrite.OWE - Internal number of the last oil drain
+    [BTN] $2110
+      -> delay=0ms | 10C0                   | StartDiagnosticSession.ExtendedDiagnostic
+      -> delay=0ms | 2E2110000000           | DataWrite.OWE - Total vehicle distance at the last oil drain
+    [BTN] $2111
+      -> delay=0ms | 10C0                   | StartDiagnosticSession.ExtendedDiagnostic
+      -> delay=0ms | 2E211100               | DataWrite.OWE - Last oil drain type
+    [BTN] $2112
+      -> delay=0ms | 10C0                   | StartDiagnosticSession.ExtendedDiagnostic
+      -> delay=0ms | 2E211200               | DataWrite.OWE - Boolean to initialise strategies in case of after-sales oil drain
+    [BTN] $2113
+      -> delay=0ms | 10C0                   | StartDiagnosticSession.ExtendedDiagnostic
+      -> delay=0ms | 2E21130000             | DataWrite.OWE - Oil temperature for oil wear estimation on previous engine off
+    [BTN] $2114
+      -> delay=0ms | 10C0                   | StartDiagnosticSession.ExtendedDiagnostic
+      -> delay=0ms | 2E211400               | DataWrite.OWE - Boolean set if the first oil dilution threshold is passed
+    [BTN] $2105
+      -> delay=0ms | 10C0                   | StartDiagnosticSession.ExtendedDiagnostic
+      -> delay=0ms | 2E210500               | DataWrite.OWE - Request of change of geographic zone
+    [BTN] $2006
+      -> delay=0ms | 10C0                   | StartDiagnosticSession.ExtendedDiagnostic
+      -> delay=0ms | 2E2006000000           | DataWrite.Total vehicle distance
+  INPUTS:
+    [IN ] OWE - 4 last stored values of the oil drain type -> 2E210100 | DataWrite.OWE - 4 last stored values of the oil drain type
+    [IN ] OWE - Total vehicle distance stored at the last pre-alert -> 2E2108000000 | DataWrite.OWE - Total vehicle distance stored at the last pre-alert
+    [IN ] OWE - Number of engine revolutions since the last oil drain -> 2E210E00000000 | DataWrite.OWE - Number of engine revolutions since the last oil drain
+    [IN ] OWE - Internal number of the last oil drain -> 2E210F00 | DataWrite.OWE - Internal number of the last oil drain
+    [IN ] OWE - Total vehicle distance at the last oil drain -> 2E2110000000 | DataWrite.OWE - Total vehicle distance at the last oil drain
+    [IN ] OWE - Last oil drain type -> 2E211100 | DataWrite.OWE - Last oil drain type
+    [IN ] OWE - Oil temperature for oil wear estimation on previous engine off -> 2E21130000 | DataWrite.OWE - Oil temperature for oil wear estimation on previous engine off
+    [IN ] OWE - Boolean set if the first oil dilution threshold is passed -> 2E211400 | DataWrite.OWE - Boolean set if the first oil dilution threshold is passed
+    [IN ] OWE - Number of remaining vehicle kilometers at the last key off -> 2E210D00000000 | DataWrite.OWE - Number of remaining vehicle kilometers at the last key off
+    [IN ] OWE - 4 last stored values of total number of engine revolutions for each oil drain.4 -> 2E210300000000000000000000000000000000 | DataWrite.OWE - 4 last stored values of total number of engine revolutions for each oil drain
+    [IN ] OWE - 4 last stored values of total number of engine revolutions for each oil drain.3 -> 2E210300000000000000000000000000000000 | DataWrite.OWE - 4 last stored values of total number of engine revolutions for each oil drain
+    [IN ] OWE - 4 last stored values of total number of engine revolutions for each oil drain.2 -> 2E210300000000000000000000000000000000 | DataWrite.OWE - 4 last stored values of total number of engine revolutions for each oil drain
+    [IN ] OWE - 4 last stored values of total number of engine revolutions for each oil drain.1 -> 2E210300000000000000000000000000000000 | DataWrite.OWE - 4 last stored values of total number of engine revolutions for each oil drain
+    [IN ] OWE - 4 last stored values of remaining potential kilometers for each oil drain.4 -> 2E21040000000000000000 | DataWrite.OWE - 4 last stored values of remaining potential kilometers for each oil drain
+    [IN ] OWE - 4 last stored values of remaining potential kilometers for each oil drain.3 -> 2E21040000000000000000 | DataWrite.OWE - 4 last stored values of remaining potential kilometers for each oil drain
+    [IN ] OWE - 4 last stored values of remaining potential kilometers for each oil drain.2 -> 2E21040000000000000000 | DataWrite.OWE - 4 last stored values of remaining potential kilometers for each oil drain
+    [IN ] OWE - 4 last stored values of remaining potential kilometers for each oil drain.1 -> 2E21040000000000000000 | DataWrite.OWE - 4 last stored values of remaining potential kilometers for each oil drain
+    [IN ] OWE - Boolean to initialise strategies in case of after-sales oil drain -> 2E211200 | DataWrite.OWE - Boolean to initialise strategies in case of after-sales oil drain
+    [IN ] OWE - Request of change of geographic zone -> 2E210500 | DataWrite.OWE - Request of change of geographic zone
+    [IN ] Total vehicle distance -> 2E2006000000 | DataWrite.Total vehicle distance
+    [IN ] OWE - 4 last stored values of total distance vehicle for each oil drain.4 -> 2E2102000000000000000000000000 | DataWrite.OWE - 4 last stored values of total distance vehicle for each oil drain
+    [IN ] OWE - 4 last stored values of total distance vehicle for each oil drain.3 -> 2E2102000000000000000000000000 | DataWrite.OWE - 4 last stored values of total distance vehicle for each oil drain
+    [IN ] OWE - 4 last stored values of total distance vehicle for each oil drain.2 -> 2E2102000000000000000000000000 | DataWrite.OWE - 4 last stored values of total distance vehicle for each oil drain
+    [IN ] OWE - 4 last stored values of total distance vehicle for each oil drain.1 -> 2E2102000000000000000000000000 | DataWrite.OWE - 4 last stored values of total distance vehicle for each oil drain
+
+================ OCS - Writing 2 ================
+  LABELS:
+    Oil Wear Estimation Writing 2
+  BUTTONS:
+    [BTN] $211B
+      -> delay=0ms | 10C0                   | StartDiagnosticSession.ExtendedDiagnostic
+      -> delay=0ms | 2E211B0000             | DataWrite.OWE - Current oil dilution rate for oil wear estimation
+    [BTN] $211C
+      -> delay=0ms | 10C0                   | StartDiagnosticSession.ExtendedDiagnostic
+      -> delay=0ms | 2E211C00000000         | DataWrite.OWE - Rounded oil dilution potential meters
+    [BTN] $211D
+      -> delay=0ms | 10C0                   | StartDiagnosticSession.ExtendedDiagnostic
+      -> delay=0ms | 2E211D00               | DataWrite.OWE - Vehicle kilometers memorisation trigger before rising edge
+    [BTN] $211E
+      -> delay=0ms | 10C0                   | StartDiagnosticSession.ExtendedDiagnostic
+      -> delay=0ms | 2E211E00               | DataWrite.OWE - Oil drain requested by the strategy
+    [BTN] $211F
+      -> delay=0ms | 10C0                   | StartDiagnosticSession.ExtendedDiagnostic
+      -> delay=0ms | 2E211F00000000         | DataWrite.OWE - Oil soot rate
+    [BTN] $2047
+      -> delay=0ms | 10C0                   | StartDiagnosticSession.ExtendedDiagnostic
+      -> delay=0ms | 2E204700               | DataWrite.First start done
+    [BTN] $2281
+      -> delay=0ms | 10C0                   | StartDiagnosticSession.ExtendedDiagnostic
+      -> delay=0ms | 2E228100000000         | DataWrite.Current oil soot rate for oil wear estimation
+    [BTN] $2287
+      -> delay=0ms | 10C0                   | StartDiagnosticSession.ExtendedDiagnostic
+      -> delay=0ms | 2E228700000000         | DataWrite.Rounded oil soot potential meters
+    [BTN] $228E
+      -> delay=0ms | 10C0                   | StartDiagnosticSession.ExtendedDiagnostic
+      -> delay=0ms | 2E228E0000             | DataWrite.Oil potential kilometers during "one by one km" decrementation
+    [BTN] $228F
+      -> delay=0ms | 10C0                   | StartDiagnosticSession.ExtendedDiagnostic
+      -> delay=0ms | 2E228F00               | DataWrite.Type of initialisation when the state of the counter is "0"
+    [BTN] $2290
+      -> delay=0ms | 10C0                   | StartDiagnosticSession.ExtendedDiagnostic
+      -> delay=0ms | 2E229000               | DataWrite.Type of initialisation when the state of the counter is "1"
+    [BTN] $2291
+      -> delay=0ms | 10C0                   | StartDiagnosticSession.ExtendedDiagnostic
+      -> delay=0ms | 2E229100               | DataWrite.Type of initialisation when the state of the counter is "2"
+    [BTN] $2292
+      -> delay=0ms | 10C0                   | StartDiagnosticSession.ExtendedDiagnostic
+      -> delay=0ms | 2E229200               | DataWrite.Type of initialisation when the state of the counter is "3"
+    [BTN] $2293
+      -> delay=0ms | 10C0                   | StartDiagnosticSession.ExtendedDiagnostic
+      -> delay=0ms | 2E229300000000         | DataWrite.Current normal mode oil dilution rate
+    [BTN] $2294
+      -> delay=0ms | 10C0                   | StartDiagnosticSession.ExtendedDiagnostic
+      -> delay=0ms | 2E229400000000         | DataWrite.Current raw oil dilution rate
+    [BTN] $2295
+      -> delay=0ms | 10C0                   | StartDiagnosticSession.ExtendedDiagnostic
+      -> delay=0ms | 2E2295000000           | DataWrite.Interval time in full load mode
+    [BTN] $2296
+      -> delay=0ms | 10C0                   | StartDiagnosticSession.ExtendedDiagnostic
+      -> delay=0ms | 2E2296000000           | DataWrite.Interval time between two regenerations
+  INPUTS:
+    [IN ] OWE - Current oil dilution rate for oil wear estimation -> 2E211B0000 | DataWrite.OWE - Current oil dilution rate for oil wear estimation
+    [IN ] OWE - Rounded oil dilution potential meters -> 2E211C00000000 | DataWrite.OWE - Rounded oil dilution potential meters
+    [IN ] OWE - Vehicle kilometers memorisation trigger before rising edge -> 2E211D00 | DataWrite.OWE - Vehicle kilometers memorisation trigger before rising edge
+    [IN ] OWE - Oil drain requested by the strategy -> 2E211E00 | DataWrite.OWE - Oil drain requested by the strategy
+    [IN ] OWE - Oil soot rate -> 2E211F00000000 | DataWrite.OWE - Oil soot rate
+    [IN ] First start done -> 2E204700 | DataWrite.First start done
+    [IN ] Current oil soot rate for oil wear estimation -> 2E228100000000 | DataWrite.Current oil soot rate for oil wear estimation
+    [IN ] Rounded oil soot potential meters -> 2E228700000000 | DataWrite.Rounded oil soot potential meters
+    [IN ] Oil potential kilometers during "one by one km" decrementation -> 2E228E0000 | DataWrite.Oil potential kilometers during "one by one km" decrementation
+    [IN ] Type of initialisation when the state of the counter is "0" -> 2E228F00 | DataWrite.Type of initialisation when the state of the counter is "0"
+    [IN ] Type of initialisation when the state of the counter is "1" -> 2E229000 | DataWrite.Type of initialisation when the state of the counter is "1"
+    [IN ] Type of initialisation when the state of the counter is "2" -> 2E229100 | DataWrite.Type of initialisation when the state of the counter is "2"
+    [IN ] Type of initialisation when the state of the counter is "3" -> 2E229200 | DataWrite.Type of initialisation when the state of the counter is "3"
+    [IN ] Current normal mode oil dilution rate -> 2E229300000000 | DataWrite.Current normal mode oil dilution rate
+    [IN ] Current raw oil dilution rate -> 2E229400000000 | DataWrite.Current raw oil dilution rate
+    [IN ] Interval time in full load mode -> 2E2295000000 | DataWrite.Interval time in full load mode
+    [IN ] Interval time between two regenerations -> 2E2296000000 | DataWrite.Interval time between two regenerations
+
+================ Other Routines ================
+  LABELS:
+    Start/Stop Routine By LID ($31/$32)
+    Run Up Test
+    Cylindre 1
+    Cylindre 2
+    Cylindre 3
+    Cylindre 4
+  BUTTONS:
+    [BTN] Start routine
+      -> delay=0ms | 10C0                   | StartDiagnosticSession.ExtendedDiagnostic
+      -> delay=0ms | 310000                 | StartRoutineByLocalIdentifier
+    [BTN] Stop routine
+      -> delay=0ms | 320000                 | StopRoutineByLocalIdentifier
+  INPUTS:
+    [IN ] RoutineLocalIdentifierStart -> 310000 | StartRoutineByLocalIdentifier
+    [IN ] RoutineLocalIdentifierStop -> 320000 | StopRoutineByLocalIdentifier
+    [IN ] RoutineEntryOption -> 310000 | StartRoutineByLocalIdentifier
+    [IN ] RoutineExitOption -> 320000 | StopRoutineByLocalIdentifier
+  DISPLAYS (1 items):
+    [OUT] RoutineExitStatus <- 320000 | StopRoutineByLocalIdentifier

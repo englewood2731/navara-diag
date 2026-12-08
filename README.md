@@ -1,35 +1,22 @@
-# navara-diag
+# Navara Diag (Android)
 
-Self-hosted FastAPI + WebSocket unified diagnostic web app for a **2017 Nissan Navara D23 (`YS23` / Renault `M9T` 2.3L dCi, Continental `SID309`, `X60A`/`X60B`)**.
+Native Kotlin + Jetpack Compose unified diagnostic suite for the **2017 Nissan Navara D23 (`YS23` / Renault `M9T` 2.3L dCi, Continental `SID309`, `X60A`/`X60B`)**.
 
-Unifies three diagnostic workflows behind one serialized ELM327 transport and a hard transport-level **Read-Only Lock**:
-1. **Live Telemetry & CSV Logging** (Car Scanner replacement: DPF soot, live differential pressure, EGTs, combustion mode, oil dilution, 10-regen EEPROM history).
-2. **Dealer Multi-Module Scan & Guided Resets** (`PyREN3` / CLIP XML wrapper: `X60B` scan, decoded DTCs across `SID309`, `4WD`, `ABS-VDC`, `BCM`, `TCM`, categorized `RZ`/`AC`/`VP`/`SC`/`Extended` operations, mandatory pre-write backups).
-3. **Raw DDT Parameter Browser & Rollback** (native `V5ecu.zip` reader with automatic `READ-ONLY` vs `WRITE-ENABLED` screen tagging, before/after diffs, and rollback snapshots).
+## Capabilities
 
-## Local Assets Setup (Not Committed to Git)
+1. **Transport-Level SafetyGate & Serialized `ElmWorker`**
+   - Boots in hard `READ_ONLY` mode; relocks automatically on disconnect or arm TTL expiry (default 120s, max 300s).
+   - Supports **Offline Replay** (seeded with verified Navara D23 `SID309` & `N_H60A_4WD` `P181B` captures), **Android BLE** (direct GATT to Veepeak OBDCheck BLE+), and **TCP Bridge** (`<host>:35000`).
+   - Standard ELM327 ISO-TP multi-frame reassembly (`ATFCSH`/`ATFCSD300000`/`ATFCSM1`) and live hex wire audit drawer (`TX` / `RX` / `BLOCKED` / ms).
 
-Place your local databases in `data/` before starting:
-- `data/ddt/V5ecu.zip` — DDT2000 JSON/layout archive
-- `data/clip/` — Extracted Renault CLIP DB (`EcuRenault/`, `Vehicles/`, `Location/`) for Phase 3
-- `vendor/pyren3/` — Cloned `pyren3` branch of `gitlab.com/py_ren/pyren` for Phase 3
+2. **Live Motorsport Telemetry & 10-Regen DPF Forensics**
+   - Real-time gauges & multi-channel chart for DPF soot mass (`22242C`), auto-probed differential pressure (`222542` / `222443` / `222541`), Pre-Turbo/Pre-DPF/Post-DPF EGTs, combustion mode (`222056`), post-injection (`22280D`), oil dilution (`22211B`), and active DPF regen alert banner.
+   - Pre-bundled Torque CSV presets (`presets/*.csv`), custom CSV preset import, timestamped driving CSV logger, and one-tap 10-slot EEPROM regen history forensics (`22255A`–`2225A2`).
 
-Copy the example config:
-```bash
-cp config.example.toml config.toml
-```
+3. **X60B Multi-Module Scanner, DTCs & Guided CLIP Operations**
+   - 10-module `X60B`/`N_H60A` auto-scan with ISO 14229 status-byte breakdown (`testFailed`, `confirmedDTC`, `pending`, `MIL`).
+   - Categorized `RZ`/`AC`/`VP`/`SC`/`Extended` command catalog with mandatory dry-run hex preview modal, risk-tier badges, and mandatory pre-write `SID309` injector (`I2C`/`ICVA`) backup stored locally in Room.
 
-## Quick Start (Antigravity)
-
-1. Open this repository folder in **Google Antigravity**.
-2. Verify `.agents/rules/ecu-safety.md`, `.agents/rules/protocol-hygiene.md`, and `AGENTS.md` are active.
-3. Paste the **Phase 1 Kickoff Prompt** from `HANDOFF_PROMPT.md` into Antigravity (`/plan` mode) and review the plan before approving implementation.
-
-## Dev Commands (Once Phase 1 Is Scaffolded)
-
-```bash
-python3 -m venv .venv
-.venv/bin/pip install -e ".[dev]"
-.venv/bin/pytest -q
-.venv/bin/uvicorn backend.main:app --workers 1 --host 0.0.0.0 --port 8000
-```
+4. **DDT Parameter Browser (`V5ecu.zip`), Diff/Rollback & Interactive Scenarios**
+   - Built-in verified `SID309` & `N_H60A_4WD` screens plus zero-permission Storage Access Framework import for `V5ecu.zip` (parsed in-place without extraction) with automatic `READ-ONLY` vs `WRITE-ENABLED` tagging.
+   - Armed DDT writes with pre-write rollback snapshots, before/after diff verification, one-tap rollback, and interactive CLIP `SC` scenario console.

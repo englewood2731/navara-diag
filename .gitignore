@@ -26,3 +26,12 @@ vendor/pyren3/
 # Frontend build artifacts
 frontend/node_modules/
 frontend/dist/
+
+# Android / Gradle / AI Studio caches
+.gradle/
+.aistudio/
+build/
+app/build/
+*.iml
+.idea/
+
