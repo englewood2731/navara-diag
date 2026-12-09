@@ -32,6 +32,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -80,6 +81,7 @@ fun DdtScreen(
     onDismissDryRun: () -> Unit,
     onConfirmExecuteWrite: () -> Unit,
     onRollbackSnapshot: (BackupSnapshotEntity) -> Unit,
+    onBackupSid309Injectors: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val tc = LocalTelemetryColors.current
@@ -123,11 +125,47 @@ fun DdtScreen(
                         }
                         OutlinedButton(
                             onClick = onImportV5EcuZip,
+                            enabled = !state.isImportingZip,
                             modifier = Modifier.testTag("import_v5ecu_zip_button")
                         ) {
-                            Icon(Icons.Default.FolderZip, contentDescription = null, modifier = Modifier.size(16.dp))
+                            if (state.isImportingZip) {
+                                CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Default.FolderZip, contentDescription = null, modifier = Modifier.size(16.dp))
+                            }
                             Spacer(modifier = Modifier.size(4.dp))
-                            Text("Import Zip")
+                            Text(if (state.isImportingZip) "Importing..." else "Import Zip")
+                        }
+                    }
+
+                    if (state.isImportingZip) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("v5ecu_import_progress")
+                        ) {
+                            val frac = state.importProgressFraction
+                            if (frac != null) {
+                                LinearProgressIndicator(
+                                    progress = { frac },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    color = tc.cyanTelemetry,
+                                    trackColor = tc.deepRecess
+                                )
+                            } else {
+                                LinearProgressIndicator(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    color = tc.cyanTelemetry,
+                                    trackColor = tc.deepRecess
+                                )
+                            }
+                            Text(
+                                text = state.importProgressText.ifEmpty { "Indexing V5ecu.zip..." },
+                                fontFamily = JetBrainsMonoFamily,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = tc.cyanTelemetry
+                            )
                         }
                     }
 
@@ -390,20 +428,40 @@ fun DdtScreen(
             ) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Default.History, contentDescription = null, tint = tc.safeEmerald, modifier = Modifier.size(18.dp))
-                        Text(
-                            text = "ECU BACKUPS & ROLLBACK SNAPSHOTS (${backups.size})",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.History, contentDescription = null, tint = tc.safeEmerald, modifier = Modifier.size(18.dp))
+                            Text(
+                                text = "ECU BACKUPS & SNAPSHOTS (${backups.size})",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onBackupSid309Injectors,
+                            enabled = !state.isBackingUpSid309,
+                            modifier = Modifier.testTag("backup_sid309_ro_button")
+                        ) {
+                            if (state.isBackingUpSid309) {
+                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Default.Shield, contentDescription = null, modifier = Modifier.size(15.dp))
+                            }
+                            Spacer(modifier = Modifier.size(4.dp))
+                            Text("Backup SID309")
+                        }
                     }
 
                     if (backups.isEmpty()) {
                         Text(
-                            text = "Snapshots (including SID309 I2C/ICVA injector codes and DDT pre-write states) are saved automatically before every armed write or reset.",
+                            text = "Tap Backup SID309 for a live READ_ONLY snapshot of confirmed I2C/CKS/ICVA injector DIDs (22FD0D..FE64, 2180, F187, F190). Pre-write snapshots also save automatically.",
                             style = MaterialTheme.typography.bodySmall,
                             color = tc.mutedText
                         )

@@ -8,6 +8,7 @@ import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
 import android.content.Context
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
@@ -60,6 +61,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.InputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 data class ModulesUiState(
     val isScanning: Boolean = false,
@@ -80,7 +84,11 @@ data class DdtUiState(
     val activeWriteDryRun: DdtWriteDryRun? = null,
     val lastDiffEntries: List<DdtDiffEntry> = emptyList(),
     val lastDiffTitle: String = "",
-    val isWritingOrRollingBack: Boolean = false
+    val isWritingOrRollingBack: Boolean = false,
+    val isImportingZip: Boolean = false,
+    val importProgressText: String = "",
+    val importProgressFraction: Float? = null,
+    val isBackingUpSid309: Boolean = false
 )
 
 class DiagnosticViewModel(application: Application) : AndroidViewModel(application) {
@@ -91,7 +99,8 @@ class DiagnosticViewModel(application: Application) : AndroidViewModel(applicati
     val safetyGate = SafetyGate()
     val worker = ElmWorker(safetyGate = safetyGate, scope = viewModelScope)
     val backupEngine = BackupEngine(worker = worker, store = repository.backupStore)
-    val ddtEngine = DdtEngine(worker = worker, backupEngine = backupEngine)
+    private val ddtCacheDir = File(application.filesDir, "ddt_cache")
+    val ddtEngine = DdtEngine(worker = worker, backupEngine = backupEngine, cacheDir = ddtCacheDir)
     val clipEngine = ClipEngine(worker = worker, backupEngine = backupEngine)
     val scenarioEngine = ScenarioEngine(worker = worker, backupEngine = backupEngine)
 
@@ -161,6 +170,15 @@ class DiagnosticViewModel(application: Application) : AndroidViewModel(applicati
             selectedEcuFile = firstEcu?.fileName.orEmpty(),
             selectedScreenId = firstScreen?.id.orEmpty()
         )
+
+        // Load cached V5ecu.zip ECUs from context.filesDir/ddt_cache/ in background
+        viewModelScope.launch(Dispatchers.IO) {
+            val cached = runCatching { ddtEngine.loadCachedEcus() }.getOrDefault(0)
+            if (cached > 0) {
+                val refreshed = ddtEngine.listEcus(_ddtState.value.ecuFilter)
+                _ddtState.value = _ddtState.value.copy(ecus = refreshed)
+            }
+        }
 
         // Load bundled Torque CSV driving preset from assets
         loadBundledPreset("navara_d23_sid309_driving_v2.csv")
@@ -557,21 +575,68 @@ class DiagnosticViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun importV5EcuZip(inputStream: InputStream) {
+    fun importV5EcuZipFromUri(uri: Uri) {
+        if (_ddtState.value.isImportingZip) return
         viewModelScope.launch {
+            _ddtState.value = _ddtState.value.copy(
+                isImportingZip = true,
+                importProgressText = "Opening V5ecu.zip...",
+                importProgressFraction = null
+            )
             runCatching {
+                val resolver = getApplication<Application>().contentResolver
                 val count = withContext(Dispatchers.IO) {
-                    ddtEngine.importV5EcuZip(inputStream)
+                    ddtEngine.importV5EcuZip(
+                        openStream = {
+                            resolver.openInputStream(uri)
+                                ?: throw IllegalStateException("Unable to open selected V5ecu.zip archive")
+                        },
+                        onProgress = { processed, total, status ->
+                            val frac = if (total > 0) (processed.toFloat() / total.toFloat()).coerceIn(0f, 1f) else null
+                            _ddtState.value = _ddtState.value.copy(
+                                importProgressText = status,
+                                importProgressFraction = frac
+                            )
+                        }
+                    )
                 }
                 val updated = ddtEngine.listEcus(_ddtState.value.ecuFilter)
-                _ddtState.value = _ddtState.value.copy(ecus = updated)
+                _ddtState.value = _ddtState.value.copy(
+                    ecus = updated,
+                    isImportingZip = false,
+                    importProgressText = "",
+                    importProgressFraction = null
+                )
                 postMessage(
-                    if (count > 0) "Imported $count ECU definitions from V5ecu.zip"
-                    else "No matching DDT JSON files found in zip"
+                    if (count > 0) "Cached $count Navara/Alaskan (x60A/x60B) ECUs from V5ecu.zip"
+                    else "No matching x60A/x60B DDT JSON files found in archive"
                 )
             }.onFailure {
+                _ddtState.value = _ddtState.value.copy(
+                    isImportingZip = false,
+                    importProgressText = "",
+                    importProgressFraction = null
+                )
                 postMessage("V5ecu.zip import failed: ${it.message}")
             }
+        }
+    }
+
+    fun captureLiveSid309InjectorBackup() {
+        if (_ddtState.value.isBackingUpSid309) return
+        viewModelScope.launch {
+            _ddtState.value = _ddtState.value.copy(isBackingUpSid309 = true)
+            runCatching {
+                val snap = backupEngine.snapshotTarget(
+                    ecuName = "SID309",
+                    target = ElmWorker.EcuTarget("7E0", "7E8", flowControl = true),
+                    reason = "Manual READ_ONLY SID309 Injector Backup"
+                )
+                postMessage("SID309 Injector Backup #${snap.id} saved (${snap.didCount} DIDs incl. I2C/CKS/ICVA)")
+            }.onFailure {
+                postMessage("SID309 injector backup failed: ${it.message}")
+            }
+            _ddtState.value = _ddtState.value.copy(isBackingUpSid309 = false)
         }
     }
 
@@ -685,6 +750,23 @@ class DiagnosticViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun sendRawTerminalCommand(rawInput: String, txHeader: String? = null, rxFilter: String? = null) {
+        val clean = rawInput.trim()
+        if (clean.isEmpty()) return
+        val target = if (!txHeader.isNullOrBlank() && !rxFilter.isNullOrBlank()) {
+            ElmWorker.EcuTarget(txHeader.trim().uppercase(), rxFilter.trim().uppercase(), flowControl = true)
+        } else {
+            null
+        }
+        viewModelScope.launch {
+            scenarioEngine.executeRawTerminalCommand(
+                rawInput = clean,
+                target = target,
+                armToken = safetyGate.state.value.armToken
+            )
+        }
+    }
+
     fun clearWireLog() {
         worker.clearWireLog()
     }
@@ -695,6 +777,30 @@ class DiagnosticViewModel(application: Application) : AndroidViewModel(applicati
             "${e.id},${e.timestampMs},${e.direction},${e.header},${e.command},\"${e.response.replace("\"", "'")}\",${e.latencyMs},\"${e.note}\""
         }
         return (listOf(header) + rows).joinToString("\n")
+    }
+
+    fun buildWireLogPlainText(): String {
+        val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
+        val header = buildString {
+            appendLine("# Navara D23 / SID309 Unified Diagnostic Suite — ELM327 Wire Audit Log")
+            appendLine("# Transport: ${connectionState.value.transportLabel} (${if (connectionState.value.isLiveTransport) "LIVE" else "REPLAY"})")
+            appendLine("# SafetyGate: ${safetyState.value.mode}")
+            appendLine("# Entries: ${wireLog.value.size}")
+            appendLine()
+        }
+        val lines = wireLog.value.map { e ->
+            val ts = fmt.format(Date(e.timestampMs))
+            val notePart = if (e.note.isNotBlank()) "  // ${e.note}" else ""
+            "[$ts] %-7s HDR=%-4s TX=%-18s RX=%s (%dms)%s".format(
+                e.direction.name,
+                e.header,
+                e.command,
+                e.response,
+                e.latencyMs,
+                notePart
+            )
+        }
+        return header + lines.joinToString("\n")
     }
 
     override fun onCleared() {

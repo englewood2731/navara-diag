@@ -4,6 +4,8 @@ import com.example.data.BackupSnapshotEntity
 import com.example.transport.ElmWorker
 import com.example.transport.IsoTpReassembler
 import com.example.transport.RiskTier
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
@@ -13,6 +15,8 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import java.io.ByteArrayInputStream
+import java.io.File
 import java.io.InputStream
 import java.util.zip.ZipInputStream
 import kotlin.math.abs
@@ -94,30 +98,91 @@ data class DdtWriteResult(
     val writeResponseHex: String
 )
 
+@Serializable
+data class CachedDdtIndexEntry(
+    val fileName: String,
+    val addressHex: String,
+    val txHeader: String,
+    val rxFilter: String,
+    val verifiedForLive: Boolean,
+    val projects: List<String> = emptyList()
+)
+
+data class DbEcuMeta(
+    val fileName: String,
+    val addressHex: String,
+    val projects: List<String>,
+    val txHeader: String?,
+    val rxFilter: String?,
+    val verifiedForLive: Boolean
+)
+
 /**
  * Native DDT2000 / V5ecu.zip engine with verified 1-indexed bit/scale decoding,
- * automatic READ-ONLY vs WRITE-ENABLED screen tagging, in-place zip parsing,
- * and Phase 4 pre-write diff & rollback support.
+ * automatic READ-ONLY vs WRITE-ENABLED screen tagging, 571 MiB streaming zip indexing
+ * by db.json project (x60A/x60B/u60, excluding Mercedes W470 *470*), persistent disk cache
+ * under context.filesDir/ddt_cache/, and Phase 4 pre-write diff & rollback support.
  */
 class DdtEngine(
     private val worker: ElmWorker,
-    private val backupEngine: BackupEngine
+    private val backupEngine: BackupEngine,
+    private val cacheDir: File? = null
 ) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val loadedEcus = mutableListOf<DdtEcuSpec>().apply {
         addAll(buildVerifiedDefaultEcus())
     }
 
-    fun listEcus(filter: String = ""): List<DdtEcuSpec> {
+    /**
+     * Loads previously extracted Navara/Alaskan ECU .json + .json.layout definitions from
+     * context.filesDir/ddt_cache/ so the 571 MiB V5ecu.zip does not need re-importing on restart.
+     */
+    fun loadCachedEcus(): Int {
+        val dir = cacheDir ?: return 0
+        if (!dir.exists()) return 0
+        val indexFile = File(dir, CACHE_INDEX_FILE)
+        if (!indexFile.exists()) return 0
+        val entries = runCatching {
+            json.decodeFromString<List<CachedDdtIndexEntry>>(indexFile.readText(Charsets.UTF_8))
+        }.getOrDefault(emptyList())
+
+        var count = 0
+        for (meta in entries) {
+            val ecuFile = File(dir, meta.fileName)
+            if (!ecuFile.exists()) continue
+            val ecuText = runCatching { ecuFile.readText(Charsets.UTF_8) }.getOrNull() ?: continue
+            val layoutFile = File(dir, "${meta.fileName}.layout")
+            val layoutText = if (layoutFile.exists()) runCatching { layoutFile.readText(Charsets.UTF_8) }.getOrNull() else null
+            val parsed = parseDdtEcuJson(
+                fileName = meta.fileName,
+                ecuText = ecuText,
+                layoutText = layoutText,
+                dbHeaders = meta.txHeader to meta.rxFilter,
+                verifiedHeader = meta.verifiedForLive,
+                sourceLabel = "Cached V5ecu.zip"
+            )
+            if (parsed != null) {
+                synchronized(loadedEcus) {
+                    loadedEcus.removeAll { it.fileName == parsed.fileName }
+                    loadedEcus.add(parsed)
+                }
+                count++
+            }
+        }
+        return count
+    }
+
+    fun listEcus(filter: String = ""): List<DdtEcuSpec> = synchronized(loadedEcus) {
         val q = filter.trim().lowercase()
-        return if (q.isEmpty()) loadedEcus.toList()
+        if (q.isEmpty()) loadedEcus.toList()
         else loadedEcus.filter {
             it.name.lowercase().contains(q) || it.fileName.lowercase().contains(q)
         }
     }
 
-    fun getEcu(fileName: String): DdtEcuSpec? =
+    fun getEcu(fileName: String): DdtEcuSpec? = synchronized(loadedEcus) {
         loadedEcus.firstOrNull { it.fileName == fileName }
+    }
 
     /**
      * Reads screens for an ECU and decodes every DataRead (22xxxx) field.
@@ -318,75 +383,234 @@ class DdtEngine(
     }
 
     /**
-     * Parses a user-imported V5ecu.zip stream directly in-memory (including db.json CAN headers
-     * and SID309 / N_H60A / N_H60B ECUs) without extracting to disk.
+     * Two-pass streaming importer engineered for real 571 MiB V5ecu.zip archives on Android:
+     * - Pass 1 locates db.json without decompressing unrelated ECUs, indexes entries matching
+     *   projects x60A / x60B / u60 while excluding Mercedes-Benz W470 (*470*) files, and maps
+     *   hex ECU addresses to verified addressing.xml 11-bit CAN TX/RX headers.
+     * - Pass 2 streams and extracts ONLY the matched Navara/Alaskan .json + .json.layout files
+     *   into cacheDir (context.filesDir/ddt_cache/) with progress callbacks.
      */
-    fun importV5EcuZip(inputStream: InputStream): Int {
-        val ecuJsonContents = mutableMapOf<String, String>()
-        val layoutJsonContents = mutableMapOf<String, String>()
+    fun importV5EcuZip(
+        openStream: () -> InputStream,
+        onProgress: (processed: Int, total: Int, status: String) -> Unit = { _, _, _ -> }
+    ): Int {
+        onProgress(0, 0, "Pass 1/2: Indexing db.json for x60A / x60B / u60 ECUs...")
         var dbJsonText: String? = null
-
-        ZipInputStream(inputStream).use { zis ->
-            var entry = zis.nextEntry
-            while (entry != null) {
-                val name = entry.name
-                val shortName = name.substringAfterLast('/')
-                if (!entry.isDirectory && shortName.equals("db.json", ignoreCase = true)) {
-                    dbJsonText = zis.readBytes().toString(Charsets.UTF_8)
+        var scannedEntries = 0
+        openStream().use { raw ->
+            ZipInputStream(raw.buffered(65_536)).use { zis ->
+                var entry = zis.nextEntry
+                while (entry != null) {
+                    scannedEntries++
+                    val shortName = entry.name.substringAfterLast('/')
+                    if (!entry.isDirectory && shortName.equals("db.json", ignoreCase = true)) {
+                        dbJsonText = zis.readBytes().toString(Charsets.UTF_8)
+                        zis.closeEntry()
+                        break
+                    }
+                    if (scannedEntries % 500 == 0) {
+                        onProgress(0, 0, "Pass 1/2: Scanning zip index ($scannedEntries entries)...")
+                    }
                     zis.closeEntry()
                     entry = zis.nextEntry
-                    continue
                 }
-
-                val relevant = shortName.contains("SID309", ignoreCase = true) ||
-                    shortName.startsWith("N_H60A", ignoreCase = true) ||
-                    shortName.startsWith("N_H60B", ignoreCase = true) ||
-                    shortName.contains("X60", ignoreCase = true) ||
-                    ecuJsonContents.size < 25
-
-                if (!entry.isDirectory && relevant) {
-                    if (shortName.endsWith(".json.layout", ignoreCase = true)) {
-                        layoutJsonContents[shortName.removeSuffix(".layout")] =
-                            zis.readBytes().toString(Charsets.UTF_8)
-                    } else if (shortName.endsWith(".json", ignoreCase = true)) {
-                        ecuJsonContents[shortName] = zis.readBytes().toString(Charsets.UTF_8)
-                    }
-                }
-                zis.closeEntry()
-                entry = zis.nextEntry
             }
         }
 
-        val headerMap = parseDbJsonHeaders(dbJsonText)
+        val dbMetaByFile = parseDbJsonNavaraIndex(dbJsonText)
+        val hasDbIndex = dbMetaByFile.isNotEmpty()
+        val targetTotal = dbMetaByFile.size
+
+        onProgress(
+            0,
+            targetTotal,
+            if (hasDbIndex) "Pass 2/2: Extracting $targetTotal Navara/Alaskan ECUs (excluding W470)..."
+            else "Pass 2/2: No x60A/x60B db.json index found; extracting matching ECU files..."
+        )
+
+        val ecuJsonContents = linkedMapOf<String, String>()
+        val layoutJsonContents = linkedMapOf<String, String>()
+        var extractedFiles = 0
+
+        openStream().use { raw ->
+            ZipInputStream(raw.buffered(65_536)).use { zis ->
+                var entry = zis.nextEntry
+                while (entry != null) {
+                    if (!entry.isDirectory) {
+                        val shortName = entry.name.substringAfterLast('/')
+                        val isLayout = shortName.endsWith(".json.layout", ignoreCase = true)
+                        val isJson = !isLayout && shortName.endsWith(".json", ignoreCase = true) &&
+                            !shortName.equals("db.json", ignoreCase = true)
+                        val baseJsonName = if (isLayout) shortName.removeSuffix(".layout") else shortName
+
+                        val shouldExtract = when {
+                            isExcludedW470File(baseJsonName) -> false
+                            hasDbIndex -> dbMetaByFile.containsKey(baseJsonName)
+                            else -> baseJsonName.contains("SID309", ignoreCase = true) ||
+                                baseJsonName.startsWith("N_H60A", ignoreCase = true) ||
+                                baseJsonName.startsWith("N_H60B", ignoreCase = true) ||
+                                baseJsonName.contains("X60", ignoreCase = true)
+                        }
+
+                        if (shouldExtract && (isJson || isLayout)) {
+                            val content = zis.readBytes().toString(Charsets.UTF_8)
+                            if (isLayout) {
+                                layoutJsonContents[baseJsonName] = content
+                            } else {
+                                ecuJsonContents[baseJsonName] = content
+                                extractedFiles++
+                                onProgress(
+                                    extractedFiles,
+                                    targetTotal.coerceAtLeast(extractedFiles),
+                                    "Extracted $extractedFiles/${targetTotal.coerceAtLeast(extractedFiles)}: $baseJsonName"
+                                )
+                            }
+                        }
+                    }
+                    zis.closeEntry()
+                    entry = zis.nextEntry
+                }
+            }
+        }
+
+        return commitImportedEcus(ecuJsonContents, layoutJsonContents, dbMetaByFile, onProgress)
+    }
+
+    /**
+     * Single-stream convenience overload (buffers stream in memory for small test archives).
+     * For 571 MiB production V5ecu.zip archives on Android, use the two-pass openStream overload.
+     */
+    fun importV5EcuZip(
+        inputStream: InputStream,
+        onProgress: (processed: Int, total: Int, status: String) -> Unit = { _, _, _ -> }
+    ): Int {
+        val bytes = inputStream.readBytes()
+        return importV5EcuZip(openStream = { ByteArrayInputStream(bytes) }, onProgress = onProgress)
+    }
+
+    private fun commitImportedEcus(
+        ecuJsonContents: Map<String, String>,
+        layoutJsonContents: Map<String, String>,
+        dbMetaByFile: Map<String, DbEcuMeta>,
+        onProgress: (Int, Int, String) -> Unit
+    ): Int {
+        val dir = cacheDir?.also { it.mkdirs() }
+        val existingIndex = if (dir != null) {
+            val idxFile = File(dir, CACHE_INDEX_FILE)
+            if (idxFile.exists()) {
+                runCatching {
+                    json.decodeFromString<List<CachedDdtIndexEntry>>(idxFile.readText(Charsets.UTF_8))
+                }.getOrDefault(emptyList()).associateBy { it.fileName }.toMutableMap()
+            } else mutableMapOf()
+        } else mutableMapOf()
 
         var importedCount = 0
+        val total = ecuJsonContents.size
         for ((fileName, ecuText) in ecuJsonContents) {
-            val parsed = parseDdtEcuJson(fileName, ecuText, layoutJsonContents[fileName], headerMap[fileName])
+            val meta = dbMetaByFile[fileName]
+            val headers = if (meta?.txHeader != null && meta.rxFilter != null) {
+                meta.txHeader to meta.rxFilter
+            } else null
+            val layoutText = layoutJsonContents[fileName]
+            val parsed = parseDdtEcuJson(
+                fileName = fileName,
+                ecuText = ecuText,
+                layoutText = layoutText,
+                dbHeaders = headers,
+                verifiedHeader = meta?.verifiedForLive ?: false,
+                sourceLabel = "Imported V5ecu.zip"
+            )
             if (parsed != null) {
-                loadedEcus.removeAll { it.fileName == parsed.fileName }
-                loadedEcus.add(parsed)
+                synchronized(loadedEcus) {
+                    loadedEcus.removeAll { it.fileName == parsed.fileName }
+                    loadedEcus.add(parsed)
+                }
+                if (dir != null) {
+                    runCatching {
+                        File(dir, fileName).writeText(ecuText, Charsets.UTF_8)
+                        if (layoutText != null) {
+                            File(dir, "$fileName.layout").writeText(layoutText, Charsets.UTF_8)
+                        }
+                        existingIndex[fileName] = CachedDdtIndexEntry(
+                            fileName = fileName,
+                            addressHex = meta?.addressHex ?: "",
+                            txHeader = parsed.txHeader,
+                            rxFilter = parsed.rxFilter,
+                            verifiedForLive = parsed.verifiedForLive,
+                            projects = meta?.projects.orEmpty()
+                        )
+                    }
+                }
                 importedCount++
+                onProgress(importedCount, total, "Parsed $importedCount/$total: ${parsed.name}")
+            }
+        }
+
+        if (dir != null && existingIndex.isNotEmpty()) {
+            runCatching {
+                File(dir, CACHE_INDEX_FILE).writeText(
+                    json.encodeToString(existingIndex.values.toList()),
+                    Charsets.UTF_8
+                )
             }
         }
         return importedCount
     }
 
-    private fun parseDbJsonHeaders(dbJsonText: String?): Map<String, Pair<String, String>> {
+    /**
+     * Indexes V5ecu.zip db.json entries by project (`x60A`, `x60B`, `u60`), excluding Mercedes-Benz
+     * W470 (`*470*`) files and generic CAN bus descriptors (`00` / `FF`), and maps hex ECU
+     * addresses to verified x60A/x60B addressing.xml CAN TX/RX headers.
+     */
+    fun parseDbJsonNavaraIndex(dbJsonText: String?): Map<String, DbEcuMeta> {
         if (dbJsonText.isNullOrBlank()) return emptyMap()
         return runCatching {
             val root = json.parseToJsonElement(dbJsonText).jsonObject
-            val result = mutableMapOf<String, Pair<String, String>>()
+            val result = linkedMapOf<String, DbEcuMeta>()
             for ((key, elem) in root) {
                 val obj = elem as? JsonObject ?: continue
-                val tx = obj["tx_id"]?.jsonPrimitive?.contentOrNull
+                val shortName = key.substringAfterLast('/')
+                if (isExcludedW470File(shortName)) continue
+
+                val projects = obj["projects"]?.jsonArray
+                    ?.mapNotNull { it.jsonPrimitive.contentOrNull }
+                    .orEmpty()
+                val matchesNavaraProject = projects.any { p ->
+                    p.lowercase() in NAVARA_TARGET_PROJECTS
+                }
+                if (!matchesNavaraProject) continue
+
+                val protocol = obj["protocol"]?.jsonPrimitive?.contentOrNull?.uppercase()
+                if (protocol != null && protocol != "CAN" && !protocol.contains("CAN")) continue
+
+                val rawAddr = obj["address"]?.jsonPrimitive?.contentOrNull
+                    ?.trim()
+                    ?.removePrefix("0x")
+                    ?.removePrefix("0X")
+                    ?.uppercase()
+                    .orEmpty()
+                if (rawAddr == "00" || rawAddr == "FF") continue
+
+                val explicitTx = obj["tx_id"]?.jsonPrimitive?.contentOrNull
                     ?: obj["send_id"]?.jsonPrimitive?.contentOrNull
                     ?: obj["tx"]?.jsonPrimitive?.contentOrNull
-                val rx = obj["rx_id"]?.jsonPrimitive?.contentOrNull
+                val explicitRx = obj["rx_id"]?.jsonPrimitive?.contentOrNull
                     ?: obj["recv_id"]?.jsonPrimitive?.contentOrNull
                     ?: obj["rx"]?.jsonPrimitive?.contentOrNull
-                if (!tx.isNullOrBlank() && !rx.isNullOrBlank()) {
-                    result[key.substringAfterLast('/')] = tx.uppercase() to rx.uppercase()
-                }
+
+                val addressingHeaders = ClipEngine.VERIFIED_X60_CAN_HEADERS[rawAddr]
+                val txHeader = explicitTx?.uppercase() ?: addressingHeaders?.first
+                val rxFilter = explicitRx?.uppercase() ?: addressingHeaders?.second
+                val verified = addressingHeaders != null || (!explicitTx.isNullOrBlank() && !explicitRx.isNullOrBlank())
+
+                result[shortName] = DbEcuMeta(
+                    fileName = shortName,
+                    addressHex = rawAddr,
+                    projects = projects,
+                    txHeader = txHeader,
+                    rxFilter = rxFilter,
+                    verifiedForLive = verified
+                )
             }
             result
         }.getOrDefault(emptyMap())
@@ -396,7 +620,9 @@ class DdtEngine(
         fileName: String,
         ecuText: String,
         layoutText: String?,
-        dbHeaders: Pair<String, String>? = null
+        dbHeaders: Pair<String, String>? = null,
+        verifiedHeader: Boolean = false,
+        sourceLabel: String = "Imported V5ecu.zip"
     ): DdtEcuSpec? = runCatching {
         val root = json.parseToJsonElement(ecuText).jsonObject
         val ecuName = root["ecuname"]?.jsonPrimitive?.contentOrNull
@@ -506,22 +732,25 @@ class DdtEngine(
 
         val isSid309 = ecuName.contains("SID309", ignoreCase = true)
         val is4wd = ecuName.contains("4WD", ignoreCase = true)
+        val isDiffLock = ecuName.contains("DIFF_LOCK", ignoreCase = true)
         DdtEcuSpec(
             fileName = fileName,
             name = ecuName,
             txHeader = dbHeaders?.first ?: when {
                 isSid309 -> "7E0"
-                is4wd -> "746"
+                is4wd -> "748"
+                isDiffLock -> "7A4"
                 else -> "7E0"
             },
             rxFilter = dbHeaders?.second ?: when {
                 isSid309 -> "7E8"
-                is4wd -> "766"
+                is4wd -> "768"
+                isDiffLock -> "7AC"
                 else -> "7E8"
             },
-            source = "Imported V5ecu.zip",
+            source = sourceLabel,
             screens = screens,
-            verifiedForLive = dbHeaders != null || isSid309
+            verifiedForLive = verifiedHeader || dbHeaders != null || isSid309 || is4wd || isDiffLock
         )
     }.getOrNull()
 
@@ -621,6 +850,13 @@ class DdtEngine(
             val numStr = "%.${decimals}f".format(value)
             return if (spec.unit.isNotEmpty()) "$numStr ${spec.unit}" else numStr
         }
+
+        const val CACHE_INDEX_FILE = "ddt_cache_index.json"
+
+        val NAVARA_TARGET_PROJECTS = setOf("x60a", "x60b", "u60")
+
+        fun isExcludedW470File(fileName: String): Boolean =
+            fileName.contains("470", ignoreCase = true)
 
         val BUILTIN_REPLAY_ONLY_WRITABLE_DIDS = setOf(
             "2112", "211B", "211E", "212A", "212B",
@@ -768,11 +1004,11 @@ class DdtEngine(
             ),
             DdtEcuSpec(
                 fileName = "N_H60A_4WD_20170606_20170614T101033.json",
-                name = "N_H60A_4WD (All-Mode 4x4, Addr 1E • Header Unverified)",
-                txHeader = "746",
-                rxFilter = "766",
-                source = "Built-In (Replay Header)",
-                verifiedForLive = false,
+                name = "N_H60A_4WD (All-Mode 4x4, Addr 1E)",
+                txHeader = "748",
+                rxFilter = "768",
+                source = "Built-In Verified",
+                verifiedForLive = true,
                 screens = listOf(
                     DdtScreenSpec(
                         id = "h60a_4wd_id",

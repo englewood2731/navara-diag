@@ -8,6 +8,8 @@ import com.example.engines.DdtFieldSpec
 import com.example.engines.ScenarioEngine
 import com.example.engines.TelemetryEngine
 import com.example.engines.TelemetrySample
+import com.example.transport.BleTransport
+import com.example.transport.BluetoothClassicTransport
 import com.example.transport.ElmTransport
 import com.example.transport.ElmWorker
 import com.example.transport.IsoTpReassembler
@@ -17,6 +19,12 @@ import com.example.transport.ReplayTransport
 import com.example.transport.SafetyGate
 import com.example.transport.SafetyMode
 import com.example.transport.WireDirection
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.nio.file.Files
+import java.util.UUID
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -45,7 +53,7 @@ class NavaraDiagnosticSuiteTest {
             "ATZ", "ATE0", "ATL0", "ATS0", "ATH0", "ATH1", "ATRV",
             "ATSP6", "ATCAF1", "ATSH7E0", "ATCRA7E8", "ATFCSH7E0", "ATFCSD300000", "ATFCSM1",
             "010C", "0200", "03", "07", "0902", "0A",
-            "1902FF", "2180", "22242C", "3E00", "3E01", "1001", "1081"
+            "1902FF", "2180", "22242C", "22FD0D", "3E00", "3E01", "1001", "1081"
         )
         allowed.forEach { cmd ->
             gate.validate(cmd)
@@ -161,10 +169,10 @@ class NavaraDiagnosticSuiteTest {
         }
     }
 
-    // ---- Phase 3: Verified CLIP Catalog, P181B, Unarmed Block Audit & SID309 I2C/ICVA Backup ----
+    // ---- Phase 3: Verified 17-Module x60A/x60B CAN Headers, P181B, & Confirmed SID309 Injector Backup ----
 
     @Test
-    fun clipEngine_decodesP181B_usesVerifiedSid309Hex_andRequiresInjectorBackup() = runBlocking {
+    fun clipEngine_usesVerified17ModuleHeaders_decodesP181B_andCapturesConfirmedInjectorBackup() = runBlocking {
         // Direct unit verification of exact N_H60A_4WD capture: 590209181B0009
         val decoded = ClipEngine.decodeUdsDtcResponse("590209181B0009", "1E")
         assertEquals(1, decoded.size)
@@ -174,6 +182,34 @@ class NavaraDiagnosticSuiteTest {
         assertTrue(dtc.testFailed)
         assertTrue(dtc.confirmedDtc)
         assertFalse(dtc.warningIndicatorRequested)
+
+        // Verify exact x60A/x60B addressing.xml 11-bit CAN TX/RX headers
+        val expectedHeaders = mapOf(
+            "7A" to ("7E0" to "7E8"),
+            "01" to ("740" to "760"),
+            "1E" to ("748" to "768"), // Fixed from old guessed 746/766
+            "1B" to ("7A4" to "7AC"), // Fixed from old guessed 75B/77B
+            "26" to ("745" to "765"),
+            "27" to ("74D" to "76D"),
+            "29" to ("744" to "764"),
+            "2C" to ("752" to "772"),
+            "51" to ("743" to "763"),
+            "6E" to ("7E1" to "7E9"),
+            "0E" to ("74E" to "76E"),
+            "08" to ("758" to "778"),
+            "2B" to ("723" to "735"),
+            "58" to ("747" to "767"),
+            "61" to ("7B7" to "7BA"),
+            "77" to ("7CA" to "7DA"),
+            "D3" to ("7E6" to "7EE")
+        )
+        assertEquals(17, ClipEngine.X60B_MODULES.size)
+        expectedHeaders.forEach { (addr, pair) ->
+            val mod = ClipEngine.X60B_MODULES.first { it.addressHex == addr }
+            assertEquals("TX header mismatch for $addr", pair.first, mod.txHeader)
+            assertEquals("RX filter mismatch for $addr", pair.second, mod.rxFilter)
+            assertTrue("Verified module $addr must have verifiedForLive=true", mod.verifiedForLive)
+        }
 
         // Strict audit: zero purged guessed hex anywhere in CLIP catalog or BackupEngine
         val purgedHex = setOf("31010402", "31010205", "31010301", "31010310", "2F041003FF", "31010101", "222701", "2701", "2702", "2703", "2704")
@@ -185,7 +221,9 @@ class NavaraDiagnosticSuiteTest {
         BackupEngine.SID309_CRITICAL_DIDS.forEach { did ->
             assertFalse("Purged guessed backup DID $did found", did in purgedHex)
         }
+        assertTrue(BackupEngine.INJECTOR_DIDS_VERIFIED_FOR_LIVE)
         assertEquals(listOf("FD0D", "FD0E", "FD0F", "FD10"), BackupEngine.INJECTOR_I2C_DATA_DIDS)
+        assertEquals(listOf("FD1D", "FD3C", "FD3D", "FD3E"), BackupEngine.INJECTOR_I2C_CKS_DIDS)
         assertEquals(listOf("FE61", "FE62", "FE63", "FE64"), BackupEngine.INJECTOR_ICVA_ASCII_DIDS)
 
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -199,10 +237,12 @@ class NavaraDiagnosticSuiteTest {
             val backupEngine = BackupEngine(worker, store)
             val clipEngine = ClipEngine(worker, backupEngine)
 
-            // Full X60B multi-module scan finds 10 modules and P181B on 4WD (1E)
+            // Full X60A/X60B multi-module scan finds all 17 verified modules and P181B on 4WD (1E @ 748/768)
             val scan = clipEngine.scanAllModules()
-            assertEquals(10, scan.size)
+            assertEquals(17, scan.size)
             val mod4wd = scan.first { it.spec.addressHex == "1E" }
+            assertEquals("748", mod4wd.spec.txHeader)
+            assertEquals("768", mod4wd.spec.rxFilter)
             assertEquals("P181B", mod4wd.dtcs.first().code)
 
             val sidModule = clipEngine.getModule("7A")!!
@@ -220,17 +260,20 @@ class NavaraDiagnosticSuiteTest {
                 assertTrue(worker.wireLog.value.any { it.direction == WireDirection.BLOCKED })
             }
 
-            // Armed RZ012 in Replay mode MUST capture SID309 I2C/ICVA DIDs (FD0D..FD10 + FE61..FE64) and execute verified writes
+            // Armed RZ012 in Replay mode captures all 12 injector DIDs (I2C + CKS + ICVA) + 2180/F187/F190
             val armed = gate.arm(120)
             val exec = clipEngine.executeCommand(sidModule, rz012, armed.armToken)
             assertTrue(exec.success)
             assertNotNull(exec.backupSnapshot)
             val backupPayload = backupEngine.parsePayload(exec.backupSnapshot!!)
-            assertEquals(8, backupPayload.injectorCodesAscii.size)
+            assertEquals(12, backupPayload.injectorCodesAscii.size)
             assertTrue("I2C_CYL_1 (FD0D)" in backupPayload.injectorCodesAscii)
+            assertTrue("I2C_CKS_1 (FD1D)" in backupPayload.injectorCodesAscii)
+            assertTrue("I2C_CKS_4 (FD3E)" in backupPayload.injectorCodesAscii)
             assertTrue("ICVA_CYL_1 (FE61)" in backupPayload.injectorCodesAscii)
-            assertTrue("FD0D" in backupPayload.didValues)
-            assertTrue("FE61" in backupPayload.didValues)
+            assertTrue("2180" in backupPayload.didValues)
+            assertTrue("F187" in backupPayload.didValues)
+            assertTrue("F190" in backupPayload.didValues)
             assertEquals("0000", replay.readRawDidHex("2497"))
             assertEquals("80000000", replay.readRawDidHex("24FD"))
             assertEquals("7FFF", replay.readRawDidHex("24C2"))
@@ -268,9 +311,11 @@ class NavaraDiagnosticSuiteTest {
                 assertTrue("DID $roDid must strictly be read-only (writable=false)", matches.none { it.writable })
             }
 
-            // N_H60A_4WD has unverified CAN headers -> verifiedForLive=false and read-only screens only
+            // N_H60A_4WD now has verified 748/768 headers (verifiedForLive=true) with read-only screens
             val ecu4wd = ddtEngine.listEcus("4WD").first()
-            assertFalse(ecu4wd.verifiedForLive)
+            assertEquals("748", ecu4wd.txHeader)
+            assertEquals("768", ecu4wd.rxFilter)
+            assertTrue(ecu4wd.verifiedForLive)
             assertTrue(ecu4wd.screens.all { it.readOnly })
 
             // Verify automatic RO vs WRITE-ENABLED screen tagging on SID309
@@ -380,8 +425,6 @@ class NavaraDiagnosticSuiteTest {
             4 to "DeSOx Need"
         )
         assertEquals(expectedReasons, TelemetryEngine.START_REASONS)
-
-        // 22255C Stop Reason has no ENUM table in sid309_full_spec.txt -> only 0=None, 1..7 formatted as raw "Code N"
         assertEquals(mapOf(0 to "None"), TelemetryEngine.STOP_REASONS)
 
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -391,7 +434,6 @@ class NavaraDiagnosticSuiteTest {
             worker.connect(replay)
             val telemetry = TelemetryEngine(worker = worker, scope = scope)
 
-            // Replay regen simulation emits mode 3 (DPF Regen)
             worker.setSimulateActiveRegen(true)
             val regenSample = telemetry.pollSingleSample()
             assertEquals(3, regenSample.combustionModeCode)
@@ -403,21 +445,19 @@ class NavaraDiagnosticSuiteTest {
             assertTrue(forensics.historySlots.any { it.startReasonLabel == "Regen Restart" })
             assertTrue(forensics.historySlots.any { it.startReasonLabel == "Speed Req" })
             assertTrue(forensics.historySlots.any { it.startReasonLabel == "DeSOx Need" })
-            // Raw stop reason codes (no fabricated strings)
             assertTrue(forensics.historySlots.all { it.stopReasonLabel == "None" || it.stopReasonLabel.startsWith("Code ") })
         } finally {
             scope.cancel()
         }
     }
 
-    // ---- Verification Pass: REPLAY_ONLY Guard on Live Transports & Unverified Module Headers ----
+    // ---- Verification Pass: Live READ_ONLY SID309 Injector Backup, Verified 17-Module Clears, & REPLAY_ONLY Guard ----
 
     @Test
-    fun replayOnlyGuard_refusesUnverifiedWritesAndHeadersOnLiveTransport_whileAllowingVerifiedSid309Clear() = runBlocking {
+    fun liveTransport_allowsReadOnlyInjectorBackupAndVerifiedClears_whileBlockingDestructiveWrites() = runBlocking {
         val backingReplay = ReplayTransport(enableDynamicDrift = false).apply { deterministicFixtureMode = true }
         val transmittedFrames = mutableListOf<String>()
 
-        // Simulates a live TCP/BLE/Classic BT transport (isLiveTransport = true)
         val fakeLiveTransport = object : ElmTransport {
             override val uri: String = "tcp://192.168.50.10:35000"
             override val label: String = "TCP 192.168.50.10:35000"
@@ -436,7 +476,7 @@ class NavaraDiagnosticSuiteTest {
             val worker = ElmWorker(safetyGate = gate, scope = scope)
             worker.connect(fakeLiveTransport)
             assertTrue(worker.isLiveTransport)
-            assertTrue(worker.connectionState.value.isLiveTransport)
+            assertEquals(SafetyMode.READ_ONLY, gate.state.value.mode)
 
             val store = InMemoryBackupSnapshotStore()
             val backupEngine = BackupEngine(worker, store)
@@ -444,25 +484,41 @@ class NavaraDiagnosticSuiteTest {
             val ddtEngine = DdtEngine(worker, backupEngine)
             val scenarioEngine = ScenarioEngine(worker, backupEngine)
 
-            // Verify module live-header flags: only SID309 (7A, 7E0/7E8) is verifiedForLive = true
-            assertTrue(clipEngine.getModule("7A")!!.verifiedForLive)
-            ClipEngine.X60B_MODULES.filter { it.addressHex != "7A" }.forEach { mod ->
-                assertFalse(
-                    "Secondary module ${mod.code} (${mod.addressHex}) must be verifiedForLive=false until 11-bit CAN headers are confirmed",
-                    mod.verifiedForLive
-                )
-            }
-
-            // 1. Live multi-module DTC read scan MUST still succeed
+            // 1. Live multi-module DTC read sweep across all 17 verified modules succeeds in READ_ONLY
             val scanBefore = clipEngine.scanAllModules()
+            assertEquals(17, scanBefore.size)
             val mod4wdBefore = scanBefore.first { it.spec.addressHex == "1E" }
             assertEquals("P181B", mod4wdBefore.dtcs.first().code)
+            assertTrue("ATSH748" in transmittedFrames)
+            assertTrue("ATCRA768" in transmittedFrames)
+            assertTrue("ATSH7A4" in transmittedFrames)
+            assertTrue("ATCRA7AC" in transmittedFrames)
 
-            // Arm SafetyGate — REPLAY_ONLY commands & unverified-header modules must STILL be hard-blocked on live transport!
+            // 2. Confirmed SID309 injector backup (22FD0D..FD10, FD1D/FD3C..FD3E, FE61..FE64, 2180, F187, F190)
+            //    MUST SUCCEED on LIVE transport while STILL in READ_ONLY mode (unarmed)!
+            transmittedFrames.clear()
+            val liveSnap = backupEngine.snapshotTarget(
+                ecuName = "SID309",
+                target = ElmWorker.EcuTarget("7E0", "7E8"),
+                reason = "Live READ_ONLY Injector Backup"
+            )
+            val livePayload = backupEngine.parsePayload(liveSnap)
+            assertEquals(12, livePayload.injectorCodesAscii.size)
+            listOf("2180", "22F187", "22F190", "22FD0D", "22FD10", "22FD1D", "22FD3E", "22FE61", "22FE64").forEach { expectedCmd ->
+                assertTrue("Expected $expectedCmd to transmit live in READ_ONLY", expectedCmd in transmittedFrames)
+            }
+
+            // 3. VP010 read-only injector backup command ALSO succeeds live while unarmed!
+            val sidModule = clipEngine.getModule("7A")!!
+            val vp010 = clipEngine.getCommandsForModule("7A").first { it.id == "VP010" }
+            assertTrue(vp010.verifiedForLive)
+            val vpRes = clipEngine.executeCommand(sidModule, vp010, armToken = null)
+            assertTrue(vpRes.success)
+
+            // 4. Arm SafetyGate — destructive 2E/30/31 commands remain REPLAY_ONLY on live transport
             val armed = gate.arm(180)
             transmittedFrames.clear()
 
-            // 2. Direct ElmWorker guard rejects verifiedForLive = false
             try {
                 worker.sendRaw(
                     command = "310D00",
@@ -472,16 +528,14 @@ class NavaraDiagnosticSuiteTest {
                 )
                 fail("Expected ReplayOnlyCommandException for unverified live command")
             } catch (_: ReplayOnlyCommandException) {
-                assertFalse("310D00 must never reach live transport", "310D00" in transmittedFrames)
+                assertFalse("310D00" in transmittedFrames)
                 assertTrue(worker.wireLog.value.any { it.direction == WireDirection.BLOCKED && it.response == "BLOCKED_REPLAY_ONLY" })
             }
 
-            // 3. ClipEngine refuses RZ012, RZ005, RZ007, AC014, and VP010 on live transport
-            val sidModule = clipEngine.getModule("7A")!!
             val sidCommands = clipEngine.getCommandsForModule("7A")
-            listOf("RZ012", "RZ005", "RZ007", "AC014", "VP010").forEach { cmdId ->
+            listOf("RZ012", "RZ005", "RZ007", "AC014").forEach { cmdId ->
                 val spec = sidCommands.first { it.id == cmdId }
-                assertFalse("$cmdId must be tagged verifiedForLive=false", spec.verifiedForLive)
+                assertFalse("$cmdId must stay verifiedForLive=false", spec.verifiedForLive)
                 try {
                     clipEngine.executeCommand(sidModule, spec, armed.armToken)
                     fail("$cmdId must be refused on live transport")
@@ -491,64 +545,230 @@ class NavaraDiagnosticSuiteTest {
             }
             assertFalse("2E24970000" in transmittedFrames)
             assertFalse("305100" in transmittedFrames)
-            assertFalse("22FD0D" in transmittedFrames)
 
-            // 4. BackupEngine refuses unverified SID309 injector read backup on live transport
-            try {
-                backupEngine.snapshotTarget("SID309", ElmWorker.EcuTarget("7E0", "7E8"), "Live backup test")
-                fail("Unverified SID309 injector backup must be refused on live transport")
-            } catch (_: ReplayOnlyCommandException) {
-                assertFalse("22FD0D" in transmittedFrames)
-            }
-
-            // 5. DdtEngine refuses built-in writable DID (2497) on live transport
+            // 5. Built-in DDT write (2497) stays REPLAY_ONLY on live transport
             val sidEcu = ddtEngine.listEcus("SID309").first()
             val dpReinit = sidEcu.screens.first { it.name == "[Reinit] CSF differential pressure sensor" }
-            val fields = ddtEngine.readScreen(sidEcu, dpReinit)
-            val soot2497 = fields.first { it.spec.did == "2497" }
-            assertFalse(soot2497.spec.verifiedForLive)
+            val soot2497 = ddtEngine.readScreen(sidEcu, dpReinit).first { it.spec.did == "2497" }
             val dryRun = ddtEngine.buildWriteDryRun(sidEcu, dpReinit, soot2497, 0.50)
             try {
                 ddtEngine.executeArmedWrite(sidEcu, dpReinit, dryRun, armed.armToken)
-                fail("Built-in DDT write 2497 must be refused on live transport")
+                fail("Built-in DDT write 2497 must stay REPLAY_ONLY on live transport")
             } catch (_: ReplayOnlyCommandException) {
                 assertFalse(transmittedFrames.any { it.startsWith("2E2497") })
             }
 
-            // 6. ScenarioEngine refuses unverified SC012 (sc_dp_adapt) AND unverified-header SC018 (sc_4wd_check) on live transport
+            // 6. Verified armed per-module 14FFFFFF clears on 4WD (748/768), DIFF_LOCK (7A4/7AC), and SID309 (7E0/7E8) SUCCEED live
+            val mod4wd = clipEngine.getModule("1E")!!
+            val clr4wd = clipEngine.getCommandsForModule("1E").first { it.id == "EXT_CLR_1E" }
+            assertTrue(clr4wd.verifiedForLive)
+            val clr4wdRes = clipEngine.executeCommand(mod4wd, clr4wd, armed.armToken)
+            assertTrue(clr4wdRes.success)
+            assertTrue("ATSH748" in transmittedFrames)
+            assertTrue("14FFFFFF" in transmittedFrames)
+
+            val modDiff = clipEngine.getModule("1B")!!
+            val clrDiff = clipEngine.getCommandsForModule("1B").first { it.id == "EXT_CLR_1B" }
+            assertTrue(clrDiff.verifiedForLive)
+            assertTrue(clipEngine.executeCommand(modDiff, clrDiff, armed.armToken).success)
+            assertTrue("ATSH7A4" in transmittedFrames)
+
+            // 7. Verified SC018 (4WD 748/768) & SC019 (SID309 7E0/7E8) succeed armed live, while SC012 stays REPLAY_ONLY
             scenarioEngine.startScenario("sc_dp_adapt")
             scenarioEngine.submitChoice("EXECUTE", armToken = armed.armToken)
             assertTrue(scenarioEngine.state.value.lines.any { it.text.contains("REPLAY_ONLY BLOCKED") })
-            assertFalse("2E24970000" in transmittedFrames)
 
             scenarioEngine.startScenario("sc_4wd_check")
             scenarioEngine.submitChoice("EXECUTE", armToken = armed.armToken)
-            assertTrue(scenarioEngine.state.value.lines.any { it.text.contains("REPLAY_ONLY BLOCKED") })
+            assertTrue(scenarioEngine.state.value.completed)
 
-            // 7. Unverified-header secondary module clear (EXT_CLR_1E on 4WD) MUST be refused live
-            val mod4wd = clipEngine.getModule("1E")!!
-            val clr4wd = clipEngine.getCommandsForModule("1E").first { it.id == "EXT_CLR_1E" }
-            assertFalse(clr4wd.verifiedForLive)
-            try {
-                clipEngine.executeCommand(mod4wd, clr4wd, armed.armToken)
-                fail("EXT_CLR_1E must be refused on live transport until 4WD CAN TX/RX header is verified")
-            } catch (_: ReplayOnlyCommandException) {
-                assertFalse("14FFFFFF" in transmittedFrames)
-            }
-
-            // 8. Live-verified SID309 (7E0/7E8) armed 14FFFFFF DTC clear (EXT_CLR_7E0) MUST succeed live!
-            val clrSid = clipEngine.getCommandsForModule("7A").first { it.id == "EXT_CLR_7E0" }
-            assertTrue(clrSid.verifiedForLive)
-            val clrRes = clipEngine.executeCommand(sidModule, clrSid, armed.armToken)
-            assertTrue(clrRes.success)
-            assertTrue("14FFFFFF" in transmittedFrames)
-
-            // 9. Live-verified SC019 (sc_sid309_dtc on SID309 7E0/7E8) succeeds when armed on live transport
             scenarioEngine.startScenario("sc_sid309_dtc")
             scenarioEngine.submitChoice("EXECUTE", armToken = armed.armToken)
             assertTrue(scenarioEngine.state.value.completed)
         } finally {
             scope.cancel()
         }
+    }
+
+    // ---- Final Pass: V5ecu.zip db.json Filtering (x60A/x60B/u60, exclude *470*) & Persistent Disk Cache ----
+
+    @Test
+    fun ddtEngine_importsByDbJsonProjects_excludesW470_mapsVerifiedHeaders_andPersistsCache() {
+        val tempDir = Files.createTempDirectory("ddt_cache_test").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val worker = ElmWorker(scope = scope)
+            val backupEngine = BackupEngine(worker, InMemoryBackupSnapshotStore())
+            val ddtEngine = DdtEngine(worker, backupEngine, cacheDir = tempDir)
+
+            val dbJson = """
+                {
+                  "N_H60A_4WD_v2.json": { "address": "1E", "protocol": "CAN", "projects": ["x60A", "x60B"] },
+                  "N_H60A_DIFF_v1.json": { "address": "1B", "protocol": "CAN", "projects": ["x60A"] },
+                  "DCU17PC42_u60.json": { "address": "D3", "protocol": "CAN", "projects": ["u60"] },
+                  "MB_W470_CLUSTER_470.json": { "address": "51", "protocol": "CAN", "projects": ["x60B"] },
+                  "CLIO_X98_BCM.json": { "address": "26", "protocol": "CAN", "projects": ["x98"] },
+                  "BUS_CAN_00.json": { "address": "00", "protocol": "CAN", "projects": ["x60A"] }
+                }
+            """.trimIndent()
+
+            val minimalEcuJson = """
+                {
+                  "ecuname": "Imported Test ECU",
+                  "requests": [
+                    { "name": "DataRead.TestParam", "sentbytes": "221234", "receivebyte_dataitems": { "TestParam": { "firstbyte": 4 } } }
+                  ],
+                  "data": {
+                    "TestParam": { "bitscount": 16, "scaled": true, "divideby": 10.0, "unit": "km/h" }
+                  }
+                }
+            """.trimIndent()
+
+            val zipBytes = ByteArrayOutputStream().use { baos ->
+                ZipOutputStream(baos).use { zos ->
+                    fun addEntry(name: String, content: String) {
+                        zos.putNextEntry(ZipEntry(name))
+                        zos.write(content.toByteArray(Charsets.UTF_8))
+                        zos.closeEntry()
+                    }
+                    addEntry("db.json", dbJson)
+                    addEntry("ecus/N_H60A_4WD_v2.json", minimalEcuJson)
+                    addEntry("ecus/N_H60A_DIFF_v1.json", minimalEcuJson)
+                    addEntry("ecus/DCU17PC42_u60.json", minimalEcuJson)
+                    addEntry("ecus/MB_W470_CLUSTER_470.json", minimalEcuJson)
+                    addEntry("ecus/CLIO_X98_BCM.json", minimalEcuJson)
+                    addEntry("ecus/BUS_CAN_00.json", minimalEcuJson)
+                }
+                baos.toByteArray()
+            }
+
+            val progressLogs = mutableListOf<String>()
+            val importedCount = ddtEngine.importV5EcuZip(
+                openStream = { ByteArrayInputStream(zipBytes) },
+                onProgress = { _, _, status -> progressLogs.add(status) }
+            )
+
+            // Only the 3 Navara/Alaskan x60A/x60B/u60 non-W470 non-00 ECUs are extracted
+            assertEquals(3, importedCount)
+            assertTrue(progressLogs.isNotEmpty())
+
+            val fwd = ddtEngine.getEcu("N_H60A_4WD_v2.json")!!
+            assertEquals("748", fwd.txHeader)
+            assertEquals("768", fwd.rxFilter)
+            assertTrue(fwd.verifiedForLive)
+
+            val diff = ddtEngine.getEcu("N_H60A_DIFF_v1.json")!!
+            assertEquals("7A4", diff.txHeader)
+            assertEquals("7AC", diff.rxFilter)
+            assertTrue(diff.verifiedForLive)
+
+            val dcu = ddtEngine.getEcu("DCU17PC42_u60.json")!!
+            assertEquals("7E6", dcu.txHeader)
+            assertEquals("7EE", dcu.rxFilter)
+            assertTrue(dcu.verifiedForLive)
+
+            // Excluded ECUs must NOT be loaded or cached
+            assertEquals(null, ddtEngine.getEcu("MB_W470_CLUSTER_470.json"))
+            assertEquals(null, ddtEngine.getEcu("CLIO_X98_BCM.json"))
+            assertEquals(null, ddtEngine.getEcu("BUS_CAN_00.json"))
+
+            // Simulate app restart: fresh DdtEngine loads all 3 cached ECUs directly from disk
+            val restartedEngine = DdtEngine(worker, backupEngine, cacheDir = tempDir)
+            val loadedFromDisk = restartedEngine.loadCachedEcus()
+            assertEquals(3, loadedFromDisk)
+            val cachedDiff = restartedEngine.getEcu("N_H60A_DIFF_v1.json")!!
+            assertEquals("7A4", cachedDiff.txHeader)
+            assertEquals("7AC", cachedDiff.rxFilter)
+            assertEquals("Cached V5ecu.zip", cachedDiff.source)
+        } finally {
+            scope.cancel()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    // ---- Final Pass: Raw ELM327 Terminal Enforces SafetyGate & Live REPLAY_ONLY Guard ----
+
+    @Test
+    fun rawTerminal_routesThroughElmWorkerAndSafetyGate() = runBlocking {
+        val backingReplay = ReplayTransport(enableDynamicDrift = false).apply { deterministicFixtureMode = true }
+        val fakeLiveTransport = object : ElmTransport {
+            override val uri: String = "tcp://192.168.50.10:35000"
+            override val label: String = "TCP Live"
+            override val isConnected: Boolean get() = backingReplay.isConnected
+            override suspend fun connect() = backingReplay.connect()
+            override suspend fun disconnect() = backingReplay.disconnect()
+            override suspend fun sendCommand(command: String, timeoutMs: Long): String =
+                backingReplay.sendCommand(command, timeoutMs)
+        }
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val gate = SafetyGate()
+            val worker = ElmWorker(safetyGate = gate, scope = scope)
+            worker.connect(fakeLiveTransport)
+            val backupEngine = BackupEngine(worker, InMemoryBackupSnapshotStore())
+            val scenarioEngine = ScenarioEngine(worker, backupEngine)
+            val sidTarget = ElmWorker.EcuTarget("7E0", "7E8")
+
+            // READ_ONLY allows ATRV and 22FD0D live
+            val atrv = scenarioEngine.executeRawTerminalCommand("ATRV", target = null, armToken = null)
+            assertTrue(atrv.isSuccess)
+            val injRead = scenarioEngine.executeRawTerminalCommand("22FD0D", target = sidTarget, armToken = null)
+            assertTrue(injRead.isSuccess)
+            assertTrue(injRead.getOrThrow().contains("62FD0D"))
+
+            // READ_ONLY blocks 10C0 and 14FFFFFF with ReadOnlyViolationException + wire audit entry
+            val blockedSess = scenarioEngine.executeRawTerminalCommand("10C0", target = sidTarget, armToken = null)
+            assertTrue(blockedSess.isFailure)
+            assertTrue(blockedSess.exceptionOrNull() is ReadOnlyViolationException)
+            assertTrue(worker.wireLog.value.any { it.direction == WireDirection.BLOCKED && it.command == "10C0" })
+
+            val blockedClear = scenarioEngine.executeRawTerminalCommand("14FFFFFF", target = sidTarget, armToken = null)
+            assertTrue(blockedClear.isFailure)
+            assertTrue(blockedClear.exceptionOrNull() is ReadOnlyViolationException)
+
+            // Even when ARMED on live transport, destructive raw 2E/31 commands are blocked as REPLAY_ONLY
+            val armed = gate.arm(120)
+            val blockedWrite = scenarioEngine.executeRawTerminalCommand("2E24970000", target = sidTarget, armToken = armed.armToken)
+            assertTrue(blockedWrite.isFailure)
+            assertTrue(blockedWrite.exceptionOrNull() is ReplayOnlyCommandException)
+
+            // Armed 14FFFFFF on live transport succeeds
+            val allowedClear = scenarioEngine.executeRawTerminalCommand("14FFFFFF", target = sidTarget, armToken = armed.armToken)
+            assertTrue(allowedClear.isSuccess)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    // ---- Hardening Pass: Bluetooth Classic SPP & BLE 18F0/2AF0/2AF1 + MTU-3 Chunking ----
+
+    @Test
+    fun bluetoothTransports_exposeExpectedUuids_andChunkPayloadsToMtuMinus3() {
+        assertEquals(
+            UUID.fromString("00001101-0000-1000-8000-00805F9B34FB"),
+            BluetoothClassicTransport.SPP_UUID
+        )
+
+        // Verify alternate 18F0/2AF0/2AF1 UUIDs alongside FFF0/FFE0/Vgate
+        assertTrue(UUID.fromString("000018f0-0000-1000-8000-00805f9b34fb") in BleTransport.KNOWN_SERVICE_UUIDS)
+        assertTrue(UUID.fromString("0000fff0-0000-1000-8000-00805f9b34fb") in BleTransport.KNOWN_SERVICE_UUIDS)
+        assertTrue(UUID.fromString("0000ffe0-0000-1000-8000-00805f9b34fb") in BleTransport.KNOWN_SERVICE_UUIDS)
+        assertTrue(UUID.fromString("00002af0-0000-1000-8000-00805f9b34fb") in BleTransport.KNOWN_NOTIFY_UUIDS)
+        assertTrue(UUID.fromString("00002af1-0000-1000-8000-00805f9b34fb") in BleTransport.KNOWN_WRITE_UUIDS)
+        assertEquals(247, BleTransport.TARGET_MTU)
+
+        // Default MTU 23 -> 20-byte chunks
+        val payload = "2E24FD80000000112233445566\r".toByteArray(Charsets.US_ASCII)
+        val fallbackChunks = BleTransport.chunkPayloadForMtu(payload, mtu = 23)
+        assertEquals(2, fallbackChunks.size)
+        assertEquals(20, fallbackChunks[0].size)
+        assertEquals(payload.size - 20, fallbackChunks[1].size)
+        assertEquals(payload.toList(), fallbackChunks.flatMap { it.toList() })
+
+        // Negotiated MTU 247 -> single chunk up to 244 bytes
+        val negotiatedChunks = BleTransport.chunkPayloadForMtu(payload, mtu = 247)
+        assertEquals(1, negotiatedChunks.size)
+        assertEquals(payload.toList(), negotiatedChunks[0].toList())
     }
 }

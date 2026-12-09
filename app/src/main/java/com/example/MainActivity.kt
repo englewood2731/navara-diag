@@ -1,8 +1,10 @@
 package com.example
 
 import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -134,9 +136,7 @@ fun NavaraDiagApp(viewModel: DiagnosticViewModel = viewModel()) {
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            context.contentResolver.openInputStream(uri)?.use { stream ->
-                viewModel.importV5EcuZip(stream)
-            }
+            viewModel.importV5EcuZipFromUri(uri)
         }
     }
 
@@ -174,6 +174,18 @@ fun NavaraDiagApp(viewModel: DiagnosticViewModel = viewModel()) {
         }
     }
 
+    val exportWireLogTxtLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(viewModel.buildWireLogPlainText().toByteArray(Charsets.UTF_8))
+                }
+            }
+        }
+    }
+
     // Runtime BLE permission launcher (Android 12+ BLUETOOTH_SCAN/CONNECT, legacy location <= 30)
     val blePermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -189,7 +201,14 @@ fun NavaraDiagApp(viewModel: DiagnosticViewModel = viewModel()) {
         } else {
             arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
         }
-        blePermissionLauncher.launch(perms)
+        val alreadyGranted = perms.all {
+            ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+        }
+        if (alreadyGranted) {
+            viewModel.startBleScan()
+        } else {
+            blePermissionLauncher.launch(perms)
+        }
     }
 
     // Runtime Classic Bluetooth permission launcher (Android 12+ BLUETOOTH_CONNECT)
@@ -198,12 +217,23 @@ fun NavaraDiagApp(viewModel: DiagnosticViewModel = viewModel()) {
     ) { granted ->
         if (granted) {
             viewModel.refreshPairedBluetoothDevices()
+        } else {
+            // Triggers user-facing guidance snackbar when permission is denied
+            viewModel.refreshPairedBluetoothDevices()
         }
     }
 
     val requestPairedBtWithPermissions = {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            btClassicPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.BLUETOOTH_CONNECT
+            ) == PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                viewModel.refreshPairedBluetoothDevices()
+            } else {
+                btClassicPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+            }
         } else {
             viewModel.refreshPairedBluetoothDevices()
         }
@@ -359,7 +389,8 @@ fun NavaraDiagApp(viewModel: DiagnosticViewModel = viewModel()) {
                                     onStageWrite = viewModel::stageDdtWriteDryRun,
                                     onDismissDryRun = viewModel::dismissDdtWriteDryRun,
                                     onConfirmExecuteWrite = viewModel::executeDdtWrite,
-                                    onRollbackSnapshot = viewModel::rollbackFromSnapshot
+                                    onRollbackSnapshot = viewModel::rollbackFromSnapshot,
+                                    onBackupSid309Injectors = viewModel::captureLiveSid309InjectorBackup
                                 )
                             }
 
@@ -367,8 +398,14 @@ fun NavaraDiagApp(viewModel: DiagnosticViewModel = viewModel()) {
                                 ConsoleScreen(
                                     scenarios = viewModel.availableScenarios(),
                                     consoleState = scenarioState,
+                                    safety = safety,
+                                    isLiveTransport = connection.isLiveTransport,
                                     onStartScenario = viewModel::startScenario,
-                                    onSubmitChoice = viewModel::submitScenarioChoice
+                                    onSubmitChoice = viewModel::submitScenarioChoice,
+                                    onSendRawCommand = viewModel::sendRawTerminalCommand,
+                                    onExportWireLogTxt = {
+                                        exportWireLogTxtLauncher.launch("navara_wire_audit.txt")
+                                    }
                                 )
                             }
                         }

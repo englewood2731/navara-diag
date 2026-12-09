@@ -1,5 +1,6 @@
 package com.example.transport
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
@@ -11,7 +12,9 @@ import android.bluetooth.BluetoothProfile
 import android.bluetooth.BluetoothSocket
 import android.bluetooth.BluetoothStatusCodes
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -24,6 +27,7 @@ import java.io.OutputStream
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -97,21 +101,29 @@ class ReplayTransport(
         "FE62" to "423230",   // Factory ICVA 0km ASCII cyl 2 "B20" (3 bytes)
         "FE63" to "433330",   // Factory ICVA 0km ASCII cyl 3 "C30" (3 bytes)
         "FE64" to "443430",   // Factory ICVA 0km ASCII cyl 4 "D40" (3 bytes)
-        "F190" to "4D4E5443424E4432334130303132333435" // Sample Navara D23 VIN
+        "F187" to "3233373130344A4D3041", // Part Number "237104JM0A"
+        "F190" to "4D4E5443424E44323341303031323334353132" // Sample Navara D23 VIN + 2-byte CRC
     )
 
-    // Module DTC memory keyed by CAN TX header
+    // Module DTC memory keyed by verified x60A/x60B 11-bit CAN TX header
     private val moduleDtcs = mutableMapOf(
-        "7E0" to mutableListOf<String>(), // SID309 clean
-        "746" to mutableListOf("181B0009"), // N_H60A_4WD (1E): P181B (testFailed + confirmed, MIL off)
-        "740" to mutableListOf("50350008"), // ABS-VDC (01): C1035 stored
-        "75B" to mutableListOf<String>(), // DIFF_LOCK (1B)
-        "745" to mutableListOf("95600008"), // BCM (26): B1560 stored
-        "74D" to mutableListOf<String>(), // USM (27)
-        "744" to mutableListOf<String>(), // HVAC (29)
-        "752" to mutableListOf<String>(), // AB-SRS (2C)
-        "743" to mutableListOf<String>(), // METER (51)
-        "7E1" to mutableListOf<String>()  // TCM (6E)
+        "7E0" to mutableListOf<String>(), // SID309 (7A) clean
+        "748" to mutableListOf("181B0009"), // N_H60A_4WD (1E, 748/768): P181B (testFailed + confirmed, MIL off)
+        "740" to mutableListOf("50350008"), // ABS-VDC (01, 740/760): C1035 stored
+        "7A4" to mutableListOf<String>(), // DIFF_LOCK (1B, 7A4/7AC)
+        "745" to mutableListOf("95600008"), // BCM (26, 745/765): B1560 stored
+        "74D" to mutableListOf<String>(), // USM (27, 74D/76D)
+        "744" to mutableListOf<String>(), // HVAC (29, 744/764)
+        "752" to mutableListOf<String>(), // AB-SRS (2C, 752/772)
+        "743" to mutableListOf<String>(), // METER (51, 743/763)
+        "7E1" to mutableListOf<String>(), // TCM (6E, 7E1/7E9)
+        "74E" to mutableListOf<String>(), // Parking Sonar (0E, 74E/76E)
+        "758" to mutableListOf<String>(), // TPMS (08, 758/778)
+        "723" to mutableListOf<String>(), // Laser Radar ACC (2B, 723/735)
+        "747" to mutableListOf<String>(), // Navigation (58, 747/767)
+        "7B7" to mutableListOf<String>(), // AVM (61, 7B7/7BA)
+        "7CA" to mutableListOf<String>(), // TCU_AIVC (77, 7CA/7DA)
+        "7E6" to mutableListOf<String>()  // DCU17PC42 (D3, 7E6/7EE)
     )
 
     override suspend fun connect() {
@@ -227,6 +239,10 @@ class ReplayTransport(
         }
         if (cmd == "0105") {
             return "4105%02X\r\r>".format(88 + 40)
+        }
+
+        if (cmd == "2180") {
+            return formatMultiFrame("61803233373130344A4D30415349443330390001020304")
         }
 
         if (cmd.startsWith("22") && cmd.length == 6) {
@@ -530,6 +546,15 @@ class BluetoothClassicTransport(
     @SuppressLint("MissingPermission")
     override suspend fun connect() = withContext(Dispatchers.IO) {
         disconnect()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.BLUETOOTH_CONNECT
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                throw ElmTransportException("BLUETOOTH_CONNECT permission required for Classic Bluetooth")
+            }
+        }
         val manager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
             ?: throw ElmTransportException("Bluetooth service unavailable on this device")
         val adapter = manager.adapter
@@ -541,8 +566,12 @@ class BluetoothClassicTransport(
         try {
             runCatching { adapter.cancelDiscovery() }
             val device = adapter.getRemoteDevice(deviceAddress)
-            val sock = device.createRfcommSocketToServiceRecord(SPP_UUID)
-            sock.connect()
+            val sock = try {
+                device.createRfcommSocketToServiceRecord(SPP_UUID).also { it.connect() }
+            } catch (primaryErr: Exception) {
+                // Fallback to insecure SPP RFCOMM used by some Veepeak / ELM327 Classic adapters
+                device.createInsecureRfcommSocketToServiceRecord(SPP_UUID).also { it.connect() }
+            }
             btSocket = sock
             input = BufferedInputStream(sock.inputStream)
             output = sock.outputStream
@@ -637,6 +666,7 @@ class BleTransport(
     @Volatile
     private var negotiatedMtu: Int = 23
 
+    private val notificationsEnabled = AtomicBoolean(false)
     private var connectDeferred: CompletableDeferred<Unit>? = null
     private var responseDeferred: CompletableDeferred<String>? = null
     private var chunkWriteDeferred: CompletableDeferred<Unit>? = null
@@ -712,7 +742,9 @@ class BleTransport(
             val mtuRequested = runCatching { g.requestMtu(TARGET_MTU) }.getOrDefault(false)
             if (!mtuRequested) {
                 negotiatedMtu = 23
-                enableNotifications(g, nc)
+                if (notificationsEnabled.compareAndSet(false, true)) {
+                    enableNotifications(g, nc)
+                }
             }
         }
 
@@ -721,7 +753,9 @@ class BleTransport(
             negotiatedMtu = if (status == BluetoothGatt.GATT_SUCCESS && mtu >= 23) mtu else 23
             val nc = notifyChar
             if (nc != null) {
-                enableNotifications(g, nc)
+                if (notificationsEnabled.compareAndSet(false, true)) {
+                    enableNotifications(g, nc)
+                }
             } else {
                 connectDeferred?.completeExceptionally(
                     ElmTransportException("BLE notify characteristic unavailable after MTU negotiation")
@@ -827,6 +861,15 @@ class BleTransport(
     @SuppressLint("MissingPermission")
     override suspend fun connect() {
         disconnect()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.BLUETOOTH_CONNECT
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                throw ElmTransportException("BLUETOOTH_CONNECT permission required for BLE")
+            }
+        }
         val manager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
             ?: throw ElmTransportException("Bluetooth service unavailable on this device")
         val adapter = manager.adapter
@@ -834,6 +877,7 @@ class BleTransport(
         if (!adapter.isEnabled) {
             throw ElmTransportException("Bluetooth is turned off — enable Bluetooth first")
         }
+        notificationsEnabled.set(false)
         val device = adapter.getRemoteDevice(deviceAddress)
         val deferred = CompletableDeferred<Unit>()
         connectDeferred = deferred
@@ -846,6 +890,7 @@ class BleTransport(
     @SuppressLint("MissingPermission")
     override suspend fun disconnect() {
         isConnected = false
+        notificationsEnabled.set(false)
         runCatching { gatt?.disconnect() }
         runCatching { gatt?.close() }
         gatt = null
@@ -867,23 +912,21 @@ class BleTransport(
         }
 
         val payload = "${command.trim()}\r".toByteArray(Charsets.US_ASCII)
-        val maxChunkSize = (negotiatedMtu - 3).coerceAtLeast(20)
+        val chunks = chunkPayloadForMtu(payload, negotiatedMtu)
         val writeType = if ((wc.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0) {
             BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
         } else {
             BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
         }
 
-        var offset = 0
-        while (offset < payload.size) {
-            val end = (offset + maxChunkSize).coerceAtMost(payload.size)
-            val chunk = payload.copyOfRange(offset, end)
+        chunks.forEachIndexed { idx, chunk ->
             val writeAck = CompletableDeferred<Unit>()
             chunkWriteDeferred = writeAck
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 val code = g.writeCharacteristic(wc, chunk, writeType)
                 if (code != BluetoothStatusCodes.SUCCESS) {
+                    chunkWriteDeferred = null
                     throw ElmTransportException("BLE API 33+ writeCharacteristic failed (code=$code) for $command")
                 }
             } else {
@@ -894,14 +937,15 @@ class BleTransport(
                 @Suppress("DEPRECATION")
                 val ok = g.writeCharacteristic(wc)
                 if (!ok) {
+                    chunkWriteDeferred = null
                     throw ElmTransportException("BLE writeCharacteristic failed for $command")
                 }
             }
 
-            if (end < payload.size) {
+            if (idx < chunks.lastIndex) {
                 withTimeout(1500L) { writeAck.await() }
             }
-            offset = end
+            chunkWriteDeferred = null
         }
 
         withTimeout(timeoutMs) {
@@ -910,22 +954,36 @@ class BleTransport(
     }
 
     companion object {
-        private const val TARGET_MTU = 247
+        const val TARGET_MTU = 247
         private val CCCD_UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
 
-        private val KNOWN_SERVICE_UUIDS = setOf(
+        /** Splits outgoing BLE GATT writes into chunks of max (MTU - 3) bytes (minimum 20). */
+        fun chunkPayloadForMtu(payload: ByteArray, mtu: Int): List<ByteArray> {
+            val maxChunkSize = (mtu - 3).coerceAtLeast(20)
+            if (payload.size <= maxChunkSize) return listOf(payload)
+            val result = mutableListOf<ByteArray>()
+            var offset = 0
+            while (offset < payload.size) {
+                val end = (offset + maxChunkSize).coerceAtMost(payload.size)
+                result.add(payload.copyOfRange(offset, end))
+                offset = end
+            }
+            return result
+        }
+
+        val KNOWN_SERVICE_UUIDS = setOf(
             UUID.fromString("0000fff0-0000-1000-8000-00805f9b34fb"), // Veepeak OBDCheck BLE+ primary
             UUID.fromString("000018f0-0000-1000-8000-00805f9b34fb"), // Veepeak / alternate ELM327 BLE
             UUID.fromString("0000ffe0-0000-1000-8000-00805f9b34fb"), // HM-10 / generic ELM BLE
             UUID.fromString("e7810a71-73ae-499d-8c15-faa9aef0c3f2")  // Vgate / Nordic ELM BLE
         )
-        private val KNOWN_NOTIFY_UUIDS = setOf(
+        val KNOWN_NOTIFY_UUIDS = setOf(
             UUID.fromString("0000fff1-0000-1000-8000-00805f9b34fb"),
             UUID.fromString("00002af0-0000-1000-8000-00805f9b34fb"),
             UUID.fromString("0000ffe1-0000-1000-8000-00805f9b34fb"),
             UUID.fromString("bef8d6c9-9c21-4c9e-b632-bd58c1009f9f")
         )
-        private val KNOWN_WRITE_UUIDS = setOf(
+        val KNOWN_WRITE_UUIDS = setOf(
             UUID.fromString("0000fff2-0000-1000-8000-00805f9b34fb"),
             UUID.fromString("00002af1-0000-1000-8000-00805f9b34fb"),
             UUID.fromString("0000ffe1-0000-1000-8000-00805f9b34fb"),

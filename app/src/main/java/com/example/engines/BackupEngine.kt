@@ -17,22 +17,23 @@ data class BackupPayload(
     val screenName: String,
     val reason: String,
     val timestampMs: Long,
-    val didValues: Map<String, String>, // DID (4 hex) -> raw data bytes hex (excluding 62<DID>)
+    val didValues: Map<String, String>, // DID/Service ("2180" or 4-hex DID) -> raw data bytes hex
     val injectorCodesAscii: Map<String, String> = emptyMap()
 )
 
 /**
- * Mandatory pre-write backup engine.
- * Enforces ECU Safety Invariant #5:
- * Before any 2E, 3B, 31, or CLIP RZ/VP command, captures ECU snapshot — specifically
- * SID309 factory I2C injector data (FD0D-FD10), I2C checksums (FD1D, FD3C-FD3E),
- * factory ICVA 0km ASCII corrections (FE61-FE64), and DPF/OCS adaptation DIDs —
- * and refuses execution if the snapshot fails.
+ * Mandatory pre-write & live READ_ONLY SID309 injector backup engine.
  *
- * NOTE: Because d23_deep_routines.txt confirms the 2E write DIDs (FD0D..FD10, FD1D/3C/3D/3E,
- * FE61..FE64) and 3BAD01..04 writes without an explicit DataRead response spec in sid309_full_spec.txt,
- * INJECTOR_DIDS_VERIFIED_FOR_LIVE remains false (REPLAY_ONLY) and all live SID309 pre-write backups
- * and writes are hard-blocked until the read DIDs are verified on-vehicle or via full V5ecu.zip XML.
+ * Confirmed against SID309_87_700_88_820_V01 (d23_can_headers_and_alliance_ecus.txt §2):
+ * - 22FD0D..22FD10 : Factory corrections of the injector I2C data (cyl 1–4)
+ * - 22FD1D, 22FD3C, 22FD3D, 22FD3E : Factory I2C checksums (cyl 1–4)
+ * - 22FE61..22FE64 : Factory ICVA 0km corrections in ASCII (cyl 1–4)
+ * - 2180           : RenaultR2 Identification
+ * - 22F187         : Part Number
+ * - 22F190         : VIN + CRC
+ *
+ * Safe READ_ONLY live injector snapshots are enabled on live transports (TCP, BLE, Classic BT).
+ * All destructive 2E / 31 / 30 writes remain REPLAY_ONLY in ClipEngine / DdtEngine / ScenarioEngine.
  */
 class BackupEngine(
     private val worker: ElmWorker,
@@ -40,16 +41,33 @@ class BackupEngine(
 ) {
     private val json = Json { prettyPrint = true; ignoreUnknownKeys = true }
 
+    /**
+     * Captures a READ_ONLY SID309 injector + identification + adaptation snapshot (or F187/F190
+     * for secondary modules). Safe to invoke in READ_ONLY mode on live transports.
+     */
     suspend fun snapshotTarget(
         ecuName: String,
         target: ElmWorker.EcuTarget,
         reason: String
     ): BackupSnapshotEntity {
         val isSid309 = target.txHeader.equals("7E0", ignoreCase = true)
-        if (isSid309 && worker.isLiveTransport && !INJECTOR_DIDS_VERIFIED_FOR_LIVE) {
-            val msg = "REPLAY_ONLY: SID309 injector read DIDs (FD0D-FD10 / FE61-FE64) are unconfirmed in reference DataRead specs. Refused on live transport."
-            worker.recordReplayOnlyBlock(target.txHeader, "22FD0D..22FE64", msg)
-            throw com.example.transport.ReplayOnlyCommandException("22FD0D", msg)
+        val captured = linkedMapOf<String, String>()
+        val injectorCodes = linkedMapOf<String, String>()
+
+        if (isSid309) {
+            // Read RenaultR2 Identification (2180 -> 6180...)
+            val identFrame = runCatching {
+                worker.sendUds(
+                    command = "2180",
+                    target = target,
+                    expectedPrefix = "6180",
+                    priority = ElmWorker.Priority.HIGH,
+                    verifiedForLive = true
+                )
+            }.getOrNull()
+            if (identFrame != null && !identFrame.isNegativeResponse && identFrame.hex.startsWith("6180") && identFrame.hex.length > 4) {
+                captured["2180"] = identFrame.hex.substring(4)
+            }
         }
 
         val didsToCapture = if (isSid309) {
@@ -58,38 +76,41 @@ class BackupEngine(
             listOf("F187", "F190")
         }
 
-        val captured = linkedMapOf<String, String>()
-        val injectorCodes = linkedMapOf<String, String>()
-
         for (did in didsToCapture) {
             val frame = worker.sendUds(
                 command = "22$did",
                 target = target,
                 expectedPrefix = "62$did",
                 priority = ElmWorker.Priority.HIGH,
-                verifiedForLive = did !in INJECTOR_DIDS
+                verifiedForLive = true
             )
             val prefix = "62$did"
             if (!frame.isNegativeResponse && frame.hex.startsWith(prefix) && frame.hex.length > prefix.length) {
                 val dataHex = frame.hex.substring(prefix.length)
                 captured[did] = dataHex
-                if (did in INJECTOR_ICVA_ASCII_DIDS) {
-                    val cyl = INJECTOR_ICVA_ASCII_DIDS.indexOf(did) + 1
-                    injectorCodes["ICVA_CYL_$cyl ($did)"] = hexToAsciiSafe(dataHex)
-                } else if (did in INJECTOR_I2C_DATA_DIDS) {
-                    val cyl = INJECTOR_I2C_DATA_DIDS.indexOf(did) + 1
-                    injectorCodes["I2C_CYL_$cyl ($did)"] = dataHex
+                when (did) {
+                    in INJECTOR_I2C_DATA_DIDS -> {
+                        val cyl = INJECTOR_I2C_DATA_DIDS.indexOf(did) + 1
+                        injectorCodes["I2C_CYL_$cyl ($did)"] = dataHex
+                    }
+                    in INJECTOR_I2C_CKS_DIDS -> {
+                        val cyl = INJECTOR_I2C_CKS_DIDS.indexOf(did) + 1
+                        injectorCodes["I2C_CKS_$cyl ($did)"] = dataHex
+                    }
+                    in INJECTOR_ICVA_ASCII_DIDS -> {
+                        val cyl = INJECTOR_ICVA_ASCII_DIDS.indexOf(did) + 1
+                        injectorCodes["ICVA_CYL_$cyl ($did)"] = hexToAsciiSafe(dataHex)
+                    }
                 }
             }
         }
 
-        // For SID309 in Replay mode, require all 4 I2C data + 4 ICVA ASCII injector DIDs before allowing writes/resets
+        // Require all 12 confirmed SID309 injector DIDs (4 I2C + 4 CKS + 4 ICVA) to succeed
         if (isSid309) {
-            val requiredInjectors = INJECTOR_I2C_DATA_DIDS + INJECTOR_ICVA_ASCII_DIDS
-            val missingInjectors = requiredInjectors.filterNot { captured.containsKey(it) }
+            val missingInjectors = INJECTOR_DIDS.filterNot { captured.containsKey(it) }
             if (missingInjectors.isNotEmpty()) {
                 throw BackupRequiredException(
-                    "Pre-write SID309 injector backup failed (missing DIDs: ${missingInjectors.joinToString()}). Write refused."
+                    "SID309 injector backup incomplete (missing DIDs: ${missingInjectors.joinToString()}). Write refused."
                 )
             }
         } else if (captured.isEmpty()) {
@@ -103,7 +124,7 @@ class BackupEngine(
             ecuName = ecuName,
             txHeader = target.txHeader,
             rxFilter = target.rxFilter,
-            screenName = "Pre-Write Safety Snapshot",
+            screenName = "SID309 Injector & Ident Snapshot",
             reason = reason,
             timestampMs = now,
             didValues = captured,
@@ -132,17 +153,11 @@ class BackupEngine(
         reason: String
     ): BackupSnapshotEntity {
         val isSid309 = target.txHeader.equals("7E0", ignoreCase = true)
-        if (isSid309 && worker.isLiveTransport && !INJECTOR_DIDS_VERIFIED_FOR_LIVE) {
-            val msg = "REPLAY_ONLY: SID309 pre-write backup is unconfirmed for live hardware. Refused on live transport."
-            worker.recordReplayOnlyBlock(target.txHeader, "22FD0D..22FE64", msg)
-            throw com.example.transport.ReplayOnlyCommandException("22FD0D", msg)
-        }
-
         val captured = linkedMapOf<String, String>()
         val injectorCodes = linkedMapOf<String, String>()
 
-        val fullSet = if (isSid309 && !worker.isLiveTransport) {
-            (dids + INJECTOR_DIDS).distinct()
+        val fullSet = if (isSid309) {
+            (dids + INJECTOR_DIDS + listOf("F187", "F190")).distinct()
         } else {
             dids.distinct()
         }
@@ -153,18 +168,26 @@ class BackupEngine(
                 command = "22$cleanDid",
                 target = target,
                 expectedPrefix = "62$cleanDid",
-                priority = ElmWorker.Priority.HIGH
+                priority = ElmWorker.Priority.HIGH,
+                verifiedForLive = true
             )
             val prefix = "62$cleanDid"
             if (!frame.isNegativeResponse && frame.hex.startsWith(prefix) && frame.hex.length > prefix.length) {
                 val dataHex = frame.hex.substring(prefix.length)
                 captured[cleanDid] = dataHex
-                if (cleanDid in INJECTOR_ICVA_ASCII_DIDS) {
-                    val cyl = INJECTOR_ICVA_ASCII_DIDS.indexOf(cleanDid) + 1
-                    injectorCodes["ICVA_CYL_$cyl ($cleanDid)"] = hexToAsciiSafe(dataHex)
-                } else if (cleanDid in INJECTOR_I2C_DATA_DIDS) {
-                    val cyl = INJECTOR_I2C_DATA_DIDS.indexOf(cleanDid) + 1
-                    injectorCodes["I2C_CYL_$cyl ($cleanDid)"] = dataHex
+                when (cleanDid) {
+                    in INJECTOR_I2C_DATA_DIDS -> {
+                        val cyl = INJECTOR_I2C_DATA_DIDS.indexOf(cleanDid) + 1
+                        injectorCodes["I2C_CYL_$cyl ($cleanDid)"] = dataHex
+                    }
+                    in INJECTOR_I2C_CKS_DIDS -> {
+                        val cyl = INJECTOR_I2C_CKS_DIDS.indexOf(cleanDid) + 1
+                        injectorCodes["I2C_CKS_$cyl ($cleanDid)"] = dataHex
+                    }
+                    in INJECTOR_ICVA_ASCII_DIDS -> {
+                        val cyl = INJECTOR_ICVA_ASCII_DIDS.indexOf(cleanDid) + 1
+                        injectorCodes["ICVA_CYL_$cyl ($cleanDid)"] = hexToAsciiSafe(dataHex)
+                    }
                 }
             }
         }
@@ -214,25 +237,25 @@ class BackupEngine(
 
     companion object {
         /**
-         * Kept false (REPLAY_ONLY): d23_deep_routines.txt confirms write DIDs (2EFD0D..10, 2EFD1D/3C/3D/3E,
-         * 2EFE61..64, 3BAD01..04) but exact DataRead response schemas for these injector DIDs are not present
-         * in sid309_full_spec.txt. Live SID309 writes/backups remain hard-blocked until confirmed.
+         * Confirmed against SID309_87_700_88_820_V01 (d23_can_headers_and_alliance_ecus.txt §2):
+         * 22FD0D..22FD10, 22FD1D/3C/3D/3E, 22FE61..22FE64, 2180, 22F187, 22F190 are verified
+         * READ_ONLY commands safe on live transports.
          */
-        const val INJECTOR_DIDS_VERIFIED_FOR_LIVE = false
+        const val INJECTOR_DIDS_VERIFIED_FOR_LIVE = true
 
-        /** Real SID309 Factory I2C data DIDs (cyl 1..4) from d23_deep_routines.txt */
+        /** Confirmed SID309 Factory I2C data DIDs (cyl 1..4) */
         val INJECTOR_I2C_DATA_DIDS = listOf("FD0D", "FD0E", "FD0F", "FD10")
 
-        /** Real SID309 Factory I2C CKS DIDs (cyl 1..4) from d23_deep_routines.txt */
+        /** Confirmed SID309 Factory I2C CKS DIDs (cyl 1..4) */
         val INJECTOR_I2C_CKS_DIDS = listOf("FD1D", "FD3C", "FD3D", "FD3E")
 
-        /** Real SID309 Factory ICVA 0km ASCII DIDs (cyl 1..4) from d23_deep_routines.txt */
+        /** Confirmed SID309 Factory ICVA 0km ASCII DIDs (cyl 1..4) */
         val INJECTOR_ICVA_ASCII_DIDS = listOf("FE61", "FE62", "FE63", "FE64")
 
         val INJECTOR_DIDS = INJECTOR_I2C_DATA_DIDS + INJECTOR_I2C_CKS_DIDS + INJECTOR_ICVA_ASCII_DIDS
 
         val SID309_CRITICAL_DIDS = listOf(
-            "F190",
+            "F187", "F190",
             "FD0D", "FD0E", "FD0F", "FD10",
             "FD1D", "FD3C", "FD3D", "FD3E",
             "FE61", "FE62", "FE63", "FE64",

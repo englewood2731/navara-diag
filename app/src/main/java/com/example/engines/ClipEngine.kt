@@ -110,7 +110,7 @@ class ClipEngine(
         COMMAND_CATALOG.filter { it.moduleAddrHex.equals(addrHex, ignoreCase = true) }
 
     /**
-     * Sweeps all 10 X60B / N_H60A vehicle modules with read-only UDS ReadDTCInformation (19 02 xx).
+     * Sweeps all verified x60A / x60B vehicle modules with read-only UDS ReadDTCInformation (19 02 xx).
      */
     suspend fun scanAllModules(
         onProgress: (ScannedModuleResult) -> Unit = {}
@@ -333,37 +333,69 @@ class ClipEngine(
         )
 
         /**
-         * Logical ECU addresses and dtcReadCmd verified against sid309_full_spec.txt §2,
-         * d23_deep_routines.txt §1, and d23_ecu_report.txt.
-         *
-         * ONLY SID309 (7A, 7E0/7E8) has verified 11-bit CAN TX/RX headers in the reference files
-         * (presets CSV files + ISO-15765 ECM). All 9 secondary N_H60A / N_H60B modules lack explicit
-         * 11-bit TX/RX CAN IDs in the 4 reference dumps and are therefore marked verifiedForLive=false
-         * (excluded from all live bus writes until verified via V5ecu.zip db.json).
+         * Canonical 11-bit CAN TX/RX headers verified verbatim from
+         * DDT2000data/vehicles/x60A/addressing.xml and x60B/addressing.xml
+         * (d23_can_headers_and_alliance_ecus.txt Section 3).
+         */
+        val VERIFIED_X60_CAN_HEADERS: Map<String, Pair<String, String>> = mapOf(
+            "01" to ("740" to "760"), // ABS-VDC
+            "06" to ("790" to "791"), // Energy Management Control Unit
+            "08" to ("758" to "778"), // Tyre Pressure Measurement System (TPMS)
+            "09" to ("7E3" to "7EB"), // Motor Control (Hybrid)
+            "0E" to ("74E" to "76E"), // Parking Sonar
+            "1B" to ("7A4" to "7AC"), // Diff Lock Control System
+            "1E" to ("748" to "768"), // 4 Wheels Drive (All-Mode 4x4)
+            "24" to ("75D" to "77D"), // ACC
+            "26" to ("745" to "765"), // Body Control Module (BCM)
+            "27" to ("74D" to "76D"), // Underhood Switching Module (USM)
+            "29" to ("744" to "764"), // Climate Control (HVAC)
+            "2B" to ("723" to "735"), // Laser Radar ACC
+            "2C" to ("752" to "772"), // Airbag-SRS
+            "40" to ("707" to "727"), // Lane Keep System
+            "51" to ("743" to "763"), // Meter Cluster
+            "58" to ("747" to "767"), // Navigation-UCC-ITM
+            "61" to ("7B7" to "7BA"), // Around View Monitoring System (AVM)
+            "6E" to ("7E1" to "7E9"), // Automatic Transmission (TCM)
+            "77" to ("7CA" to "7DA"), // Data Communication Module (TCU_AIVC)
+            "78" to ("746" to "783"), // Data Communication Module Nissan
+            "7A" to ("7E0" to "7E8"), // Engine Control Module (SID309)
+            "91" to ("7E5" to "7ED"), // Lithium Battery Controller
+            "D3" to ("7E6" to "7EE")  // Urea Dosing Control Module (DCU17PC42)
+        )
+
+        /**
+         * All 17 verified x60A / x60B Nissan Navara D23 / Alliance modules with exact 11-bit CAN TX/RX headers
+         * from addressing.xml. Marked verifiedForLive=true for read-only DTC sweeps and explicit armed
+         * per-module 14FFFFFF DTC clears.
          */
         val X60B_MODULES = listOf(
             VehicleModuleSpec("7A", "SID309", "Engine ECM (M9T 2.3 dCi)", "7E0", "7E8", "SID309", dtcReadCmd = "1902FF", verifiedForLive = true),
-            VehicleModuleSpec("1E", "4WD", "All-Mode 4x4 Transfer Case", "746", "766", "N_H60A_4WD", dtcReadCmd = "1902FF", verifiedForLive = false),
-            VehicleModuleSpec("01", "ABS-VDC", "ABS / Vehicle Dynamic Control", "740", "760", "N_H60A_ABS-VDC", dtcReadCmd = "1902FF", verifiedForLive = false),
-            VehicleModuleSpec("1B", "DIFF_LOCK", "Rear Differential Lock", "75B", "77B", "N_H60A_DIFF_LOCK", dtcReadCmd = "1902FF", verifiedForLive = false),
-            VehicleModuleSpec("26", "BCM", "Body Control Module", "745", "765", "N_H60B_BCM", dtcReadCmd = "1902FF", verifiedForLive = false),
-            VehicleModuleSpec("27", "USM", "Underhood Switching Module", "74D", "76D", "N_H60B_USM", dtcReadCmd = "1902AF", verifiedForLive = false),
-            VehicleModuleSpec("29", "HVAC", "Climate Control", "744", "764", "N_H60B_HVAC", dtcReadCmd = "1902AF", verifiedForLive = false),
-            VehicleModuleSpec("2C", "AB-SRS", "Airbag / SRS Restraints", "752", "772", "N_H60B_AB-SRS", dtcReadCmd = "19020F", verifiedForLive = false),
-            VehicleModuleSpec("51", "METER", "Instrument Cluster", "743", "763", "N_H60A_METER", dtcReadCmd = "1902AF", verifiedForLive = false),
-            VehicleModuleSpec("6E", "TCM", "Transmission Control Module", "7E1", "7E9", "N_H60B_TCM", dtcReadCmd = "19020F", verifiedForLive = false)
+            VehicleModuleSpec("1E", "4WD", "All-Mode 4x4 Transfer Case", "748", "768", "N_H60A_4WD", dtcReadCmd = "1902FF", verifiedForLive = true),
+            VehicleModuleSpec("01", "ABS-VDC", "ABS / Vehicle Dynamic Control", "740", "760", "N_H60A_ABS-VDC", dtcReadCmd = "1902FF", verifiedForLive = true),
+            VehicleModuleSpec("1B", "DIFF_LOCK", "Rear Differential Lock", "7A4", "7AC", "N_H60A_DIFF_LOCK", dtcReadCmd = "1902FF", verifiedForLive = true),
+            VehicleModuleSpec("26", "BCM", "Body Control Module", "745", "765", "N_H60B_BCM", dtcReadCmd = "1902FF", verifiedForLive = true),
+            VehicleModuleSpec("27", "USM", "Underhood Switching Module", "74D", "76D", "N_H60B_USM", dtcReadCmd = "1902AF", verifiedForLive = true),
+            VehicleModuleSpec("29", "HVAC", "Climate Control", "744", "764", "N_H60B_HVAC", dtcReadCmd = "1902AF", verifiedForLive = true),
+            VehicleModuleSpec("2C", "AB-SRS", "Airbag / SRS Restraints", "752", "772", "N_H60B_AB-SRS", dtcReadCmd = "19020F", verifiedForLive = true),
+            VehicleModuleSpec("51", "METER", "Instrument Cluster", "743", "763", "N_H60A_METER", dtcReadCmd = "1902AF", verifiedForLive = true),
+            VehicleModuleSpec("6E", "TCM", "Automatic Transmission", "7E1", "7E9", "N_H60B_TCM", dtcReadCmd = "19020F", verifiedForLive = true),
+            VehicleModuleSpec("0E", "SONAR", "Parking Sonar", "74E", "76E", "N_H60A_SONAR", dtcReadCmd = "1902FF", verifiedForLive = true),
+            VehicleModuleSpec("08", "TPMS", "Tyre Pressure Monitoring", "758", "778", "N_H60B_TPMS", dtcReadCmd = "1902FF", verifiedForLive = true),
+            VehicleModuleSpec("2B", "RADAR", "Laser Radar (ACC)", "723", "735", "N_H60A_RADAR", dtcReadCmd = "1902FF", verifiedForLive = true),
+            VehicleModuleSpec("58", "NAV", "Navigation / UCC / ITM", "747", "767", "N_H60A_NAV", dtcReadCmd = "1902FF", verifiedForLive = true),
+            VehicleModuleSpec("61", "AVM", "Around View Monitoring", "7B7", "7BA", "N_H60A_AVM", dtcReadCmd = "1902FF", verifiedForLive = true),
+            VehicleModuleSpec("77", "TCU_AIVC", "Data Communication Module", "7CA", "7DA", "TCU_AIVC", dtcReadCmd = "1902FF", verifiedForLive = true),
+            VehicleModuleSpec("D3", "DCU17PC42", "Urea Dosing Control Module", "7E6", "7EE", "DCU17PC42", dtcReadCmd = "1902FF", verifiedForLive = true)
         )
 
-        val COMMAND_CATALOG = listOf(
-            // SID309 (7A) — exact hex macros from sid309_dpf_macros.txt & d23_deep_routines.txt
-            // All write/reset commands remain verifiedForLive=false (REPLAY_ONLY) until SID309 injector
-            // read backup DIDs are verified against full ECU XML.
+        val COMMAND_CATALOG: List<ClipCommandSpec> = listOf(
+            // SID309 (7A) — destructive 2E/31/30 routines remain REPLAY_ONLY until live READ_ONLY injector backup is verified on vehicle
             ClipCommandSpec(
                 id = "RZ012",
                 moduleAddrHex = "7A",
                 category = ClipCommandCategory.RZ,
                 name = "Reset CSF Differential Pressure Sensor & Soot Offset",
-                description = "Exact sid309_dpf_macros.txt CSF differential pressure sensor Reset + d23_deep_routines.txt Reinit_DID_\$24C2 (10C0 -> 2E24970000 -> 2E24FD80000000 -> 2E24C27FFF -> 1081).",
+                description = "Exact sid309_dpf_macros.txt CSF differential pressure sensor Reset + Reinit_DID_\$24C2 (10C0 -> 2E24970000 -> 2E24FD80000000 -> 2E24C27FFF -> 1081). REPLAY_ONLY until live backup is confirmed.",
                 hexSequence = listOf("10C0", "2E24970000", "2E24FD80000000", "2E24C27FFF", "1081"),
                 riskTier = RiskTier.SAFE_RESET,
                 requiresPreWriteBackup = true,
@@ -374,7 +406,7 @@ class ClipEngine(
                 moduleAddrHex = "7A",
                 category = ClipCommandCategory.RZ,
                 name = "Reset OCS Oil Dilution & After-Sales Oil Drain",
-                description = "Exact sid309_dpf_macros.txt OCS Writing 1/2 sequence (10C0 -> 2E211200 -> 2E211B0000 -> 2E211E00 -> 1081) after engine oil change.",
+                description = "Exact sid309_dpf_macros.txt OCS Writing 1/2 sequence (10C0 -> 2E211200 -> 2E211B0000 -> 2E211E00 -> 1081) after engine oil change. REPLAY_ONLY.",
                 hexSequence = listOf("10C0", "2E211200", "2E211B0000", "2E211E00", "1081"),
                 riskTier = RiskTier.SAFE_RESET,
                 requiresPreWriteBackup = true,
@@ -385,7 +417,7 @@ class ClipEngine(
                 moduleAddrHex = "7A",
                 category = ClipCommandCategory.RZ,
                 name = "Reset CSF_component_5 (New DPF Replacement)",
-                description = "Exact sid309_dpf_macros.txt CSF_component_5 Reset macro reinitializing 2482/2483/2484/2488/2497/2499/24A5/24FD strictly after physical DPF replacement.",
+                description = "Exact sid309_dpf_macros.txt CSF_component_5 Reset macro reinitializing 2482/2483/2484/2488/2497/2499/24A5/24FD strictly after physical DPF replacement. REPLAY_ONLY.",
                 hexSequence = listOf(
                     "10C0",
                     "2E24820000",
@@ -407,7 +439,7 @@ class ClipEngine(
                 moduleAddrHex = "7A",
                 category = ClipCommandCategory.AC,
                 name = "Actuate Low-Pressure EGR Valve (\$30 51)",
-                description = "Exact sid309_dpf_macros.txt Output Control (\$30) for Output Temporary Control 0x51 (Low pressure EGR): Start (305100), Status (305101), Stop (305111).",
+                description = "Exact sid309_dpf_macros.txt Output Control (\$30) for Output Temporary Control 0x51 (Low pressure EGR): Start (305100), Status (305101), Stop (305111). REPLAY_ONLY.",
                 hexSequence = listOf("10C0", "305100", "305101", "305111", "1081"),
                 riskTier = RiskTier.ACTUATOR,
                 requiresPreWriteBackup = false,
@@ -417,19 +449,24 @@ class ClipEngine(
                 id = "VP010",
                 moduleAddrHex = "7A",
                 category = ClipCommandCategory.VP,
-                name = "Snapshot Injector I2C & Factory ICVA 0km DIDs",
-                description = "Reads SID309 I2C data (FD0D-FD10) & Factory ICVA 0km ASCII (FE61-FE64) from d23_deep_routines.txt (REPLAY_ONLY until DataRead response layouts are confirmed).",
-                hexSequence = listOf("22FD0D", "22FD0E", "22FD0F", "22FD10", "22FE61", "22FE62", "22FE63", "22FE64"),
+                name = "Read SID309 Injector I2C, CKS & Factory ICVA 0km (RO)",
+                description = "Confirmed SID309_87_700_88_820_V01 DataRead commands: 2180, F187, F190, I2C FD0D-FD10, CKS FD1D/3C/3D/3E, ICVA FE61-FE64. Safe READ_ONLY live dump.",
+                hexSequence = listOf(
+                    "2180", "22F187", "22F190",
+                    "22FD0D", "22FD0E", "22FD0F", "22FD10",
+                    "22FD1D", "22FD3C", "22FD3D", "22FD3E",
+                    "22FE61", "22FE62", "22FE63", "22FE64"
+                ),
                 riskTier = RiskTier.SAFE_RESET,
                 requiresPreWriteBackup = false,
-                verifiedForLive = false
+                verifiedForLive = true
             ),
             ClipCommandSpec(
                 id = "SC001",
                 moduleAddrHex = "7A",
                 category = ClipCommandCategory.SC,
                 name = "Guided DPF Stationary Regeneration (\$31 0D)",
-                description = "Interactive scenario checking coolant, soot load, auth bit (2225AE), and state (222434) before StartRoutineByLocalIdentifier 0x0D (310D00 / 320D00).",
+                description = "Interactive scenario checking coolant, soot load, auth bit (2225AE), and state (222434) before StartRoutineByLocalIdentifier 0x0D (310D00 / 320D00). REPLAY_ONLY.",
                 hexSequence = listOf("222001", "22242C", "2225AE", "222434"),
                 riskTier = RiskTier.ACTUATOR,
                 requiresPreWriteBackup = true,
@@ -441,47 +478,24 @@ class ClipEngine(
                 moduleAddrHex = "7A",
                 category = ClipCommandCategory.EXTENDED,
                 name = "Clear SID309 Fault Memory Only",
-                description = "Sends verified ClearDiagnosticInformation.All (14FFFFFF from d23_deep_routines.txt) strictly to SID309 (7E0/7E8) after armed confirmation.",
+                description = "Sends verified ClearDiagnosticInformation.All (14FFFFFF) strictly to SID309 (7E0/7E8) after armed confirmation.",
                 hexSequence = listOf("14FFFFFF"),
                 riskTier = RiskTier.DTC_CLEAR,
                 requiresPreWriteBackup = false,
                 verifiedForLive = true
-            ),
-            // Secondary N_H60A / N_H60B modules: 14FFFFFF clear is REPLAY_ONLY until module 11-bit CAN TX/RX headers
-            // are verified via V5ecu.zip db.json (absent from d23_ecu_report.txt & d23_deep_routines.txt).
-            ClipCommandSpec(
-                id = "EXT_CLR_1E",
-                moduleAddrHex = "1E",
-                category = ClipCommandCategory.EXTENDED,
-                name = "Clear 4WD (1E) Fault Memory Only",
-                description = "Sends 14FFFFFF (sid309_full_spec.txt §2) to N_H60A_4WD (addr 1E). REPLAY_ONLY until CAN TX/RX header is confirmed via V5ecu.zip.",
-                hexSequence = listOf("14FFFFFF"),
-                riskTier = RiskTier.DTC_CLEAR,
-                requiresPreWriteBackup = false,
-                verifiedForLive = false
-            ),
-            ClipCommandSpec(
-                id = "EXT_CLR_01",
-                moduleAddrHex = "01",
-                category = ClipCommandCategory.EXTENDED,
-                name = "Clear ABS-VDC (01) Fault Memory Only",
-                description = "Sends 14FFFFFF (sid309_full_spec.txt §2) to ABS-VDC (addr 01). REPLAY_ONLY until CAN TX/RX header is confirmed via V5ecu.zip.",
-                hexSequence = listOf("14FFFFFF"),
-                riskTier = RiskTier.DTC_CLEAR,
-                requiresPreWriteBackup = false,
-                verifiedForLive = false
-            ),
-            ClipCommandSpec(
-                id = "EXT_CLR_26",
-                moduleAddrHex = "26",
-                category = ClipCommandCategory.EXTENDED,
-                name = "Clear BCM (26) Fault Memory Only",
-                description = "Sends 14FFFFFF to BCM (addr 26). REPLAY_ONLY until CAN TX/RX header & BCM clear service are confirmed via V5ecu.zip.",
-                hexSequence = listOf("14FFFFFF"),
-                riskTier = RiskTier.DTC_CLEAR,
-                requiresPreWriteBackup = false,
-                verifiedForLive = false
             )
-        )
+        ) + X60B_MODULES.filter { it.addressHex != "7A" }.map { mod ->
+            ClipCommandSpec(
+                id = "EXT_CLR_${mod.addressHex}",
+                moduleAddrHex = mod.addressHex,
+                category = ClipCommandCategory.EXTENDED,
+                name = "Clear ${mod.code} (${mod.addressHex}) Fault Memory Only",
+                description = "Sends explicit armed 14FFFFFF strictly to verified ${mod.code} CAN ${mod.txHeader}/${mod.rxFilter} (x60A/x60B addressing.xml).",
+                hexSequence = listOf("14FFFFFF"),
+                riskTier = RiskTier.DTC_CLEAR,
+                requiresPreWriteBackup = false,
+                verifiedForLive = true
+            )
+        }
     }
 }

@@ -113,7 +113,7 @@ fun ModulesScreen(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "PyREN3 / CLIP dealer sweep across 10 CAN modules • No silent 14FFFFFF clears",
+                            text = "PyREN3 / CLIP dealer sweep across ${allModules.size} verified CAN modules • No silent 14FFFFFF clears",
                             style = MaterialTheme.typography.labelSmall,
                             color = tc.mutedText
                         )
@@ -135,7 +135,7 @@ fun ModulesScreen(
             }
         }
 
-        // Module Selector Strip (All 10 X60B ECUs)
+        // Module Selector Strip (All 17 verified X60A / X60B ECUs)
         item {
             Row(
                 modifier = Modifier

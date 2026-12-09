@@ -94,10 +94,10 @@ class ScenarioEngine(
             id = "sc_4wd_check",
             code = "SC018",
             title = "N_H60A 4WD P181B Self-Shut Inspection",
-            ecuName = "4WD (1E • Header Unverified)",
-            summary = "Polls N_H60A_4WD fault memory (1902FF) and decodes P181B. Write/clear step is REPLAY_ONLY until 4WD CAN TX/RX header is confirmed via V5ecu.zip.",
+            ecuName = "4WD (1E / 748-768)",
+            summary = "Polls verified N_H60A_4WD (748/768) fault memory (1902FF), decodes P181B, and offers explicit armed 14FFFFFF clear.",
             requiresArmingAtExecution = true,
-            verifiedForLive = false
+            verifiedForLive = true
         ),
         ScenarioSpec(
             id = "sc_sid309_dtc",
@@ -139,14 +139,70 @@ class ScenarioEngine(
         runStep(spec, choiceId, armToken)
     }
 
+    /**
+     * Executes a raw operator-typed ELM327 / UDS command strictly through ElmWorker + SafetyGate.
+     * In READ_ONLY mode, any write/reset command is blocked by SafetyGate and logged to Wire Audit.
+     * Destructive write services (2E, 30, 31, 32, 3B, 3D) remain REPLAY_ONLY on live transports.
+     */
+    suspend fun executeRawTerminalCommand(
+        rawInput: String,
+        target: ElmWorker.EcuTarget? = null,
+        armToken: String? = null
+    ): Result<String> {
+        val normalized = com.example.transport.SafetyGate.normalize(rawInput)
+        if (normalized.isEmpty()) return Result.failure(IllegalArgumentException("Empty command"))
+
+        val targetLabel = target?.let { "${it.txHeader}/${it.rxFilter}" } ?: "ACTIVE"
+        append(TerminalLineKind.USER, "[$targetLabel] > $normalized")
+
+        val isWriteOrRoutine = !normalized.startsWith("AT") &&
+            (normalized.startsWith("2E") ||
+                normalized.startsWith("2F") ||
+                normalized.startsWith("30") ||
+                normalized.startsWith("31") ||
+                normalized.startsWith("32") ||
+                normalized.startsWith("3B") ||
+                normalized.startsWith("3D"))
+
+        return try {
+            val rawResp = worker.sendRaw(
+                command = normalized,
+                target = target,
+                priority = ElmWorker.Priority.HIGH,
+                armToken = armToken,
+                verifiedForLive = !isWriteOrRoutine
+            )
+            val compact = rawResp
+                .replace(">", "")
+                .replace("\r\n", " | ")
+                .replace("\r", " | ")
+                .replace("\n", " | ")
+                .trim()
+                .trim('|')
+                .trim()
+                .ifEmpty { "(empty)" }
+            append(TerminalLineKind.HEX, "RX: $compact")
+            Result.success(compact)
+        } catch (r: ReplayOnlyCommandException) {
+            append(TerminalLineKind.ERROR, "REPLAY_ONLY BLOCKED: ${r.message}")
+            Result.failure(r)
+        } catch (v: ReadOnlyViolationException) {
+            append(TerminalLineKind.ERROR, "SAFETYGATE BLOCKED (READ_ONLY): ${v.message}")
+            Result.failure(v)
+        } catch (e: Exception) {
+            append(TerminalLineKind.ERROR, "ERR: ${e.message}")
+            Result.failure(e)
+        }
+    }
+
     private suspend fun runStep(spec: ScenarioSpec, choiceId: String, armToken: String?) {
         val sidTarget = ElmWorker.EcuTarget("7E0", "7E8", flowControl = true)
-        val fwdTarget = ElmWorker.EcuTarget("746", "766", flowControl = true)
+        val fwdTarget = ElmWorker.EcuTarget("748", "768", flowControl = true)
 
         try {
             if (choiceId == "EXECUTE" && !spec.verifiedForLive && worker.isLiveTransport) {
                 val msg = "REPLAY_ONLY: Scenario ${spec.code} execution step is unverified for live hardware and refused on live transports."
-                worker.recordReplayOnlyBlock(if (spec.id == "sc_4wd_check") "746" else "7E0", spec.code, msg)
+                worker.recordReplayOnlyBlock(if (spec.id == "sc_4wd_check") "748" else "7E0", spec.code, msg)
                 throw ReplayOnlyCommandException(spec.code, msg)
             }
             when (spec.id) {
@@ -325,7 +381,7 @@ class ScenarioEngine(
                 }
                 _state.value = _state.value.copy(
                     awaitingChoice = listOf(
-                        ScenarioPromptOption("EXECUTE", "Clear 4WD DTCs Only (14FFFFFF • REPLAY_ONLY)", isDestructive = true),
+                        ScenarioPromptOption("EXECUTE", "Clear 4WD DTCs Only (14FFFFFF)", isDestructive = true),
                         ScenarioPromptOption("ABORT", "Keep Faults & Exit")
                     )
                 )
