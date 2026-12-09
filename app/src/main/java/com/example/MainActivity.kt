@@ -1,9 +1,17 @@
 package com.example
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.os.Build
 import android.os.Bundle
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import android.view.WindowManager
 import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -40,6 +48,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,6 +67,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.data.BackupSnapshotEntity
 import com.example.transport.WireDirection
 import com.example.ui.components.AdapterConnectionDialog
 import com.example.ui.components.LiveWireAuditSheet
@@ -69,6 +79,7 @@ import com.example.ui.screens.DdtScreen
 import com.example.ui.screens.ModulesScreen
 import com.example.ui.theme.NavaraDiagTheme
 import com.example.viewmodel.DiagnosticViewModel
+import kotlinx.coroutines.delay
 import kotlinx.serialization.Serializable
 
 @Serializable object CockpitRoute
@@ -117,11 +128,39 @@ fun NavaraDiagApp(viewModel: DiagnosticViewModel = viewModel()) {
     val bleDevices by viewModel.bleDevices.collectAsStateWithLifecycle()
     val pairedBtDevices by viewModel.pairedBtDevices.collectAsStateWithLifecycle()
     val isBleScanning by viewModel.isBleScanning.collectAsStateWithLifecycle()
+    val keepScreenOn by viewModel.keepScreenOn.collectAsStateWithLifecycle()
+    val regenAlertMuted by viewModel.regenAlertMuted.collectAsStateWithLifecycle()
+    val lastAdapter by viewModel.lastAdapter.collectAsStateWithLifecycle()
+    val selectedBackupForInspect by viewModel.selectedBackupForInspect.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
 
     var showConnectionDialog by remember { mutableStateOf(false) }
     var showSafetyDialog by remember { mutableStateOf(false) }
     var showWireSheet by remember { mutableStateOf(false) }
+    var pendingExportBackup by remember { mutableStateOf<BackupSnapshotEntity?>(null) }
+
+    // Apply FLAG_KEEP_SCREEN_ON reactively when toggled
+    DisposableEffect(context, keepScreenOn) {
+        val window = (context as? Activity)?.window
+        if (keepScreenOn) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    // One-shot chime + vibration on rising edge of Active DPF Regeneration (false -> true)
+    var prevActiveRegen by remember { mutableStateOf(false) }
+    LaunchedEffect(telemetry.latest.isActiveRegen, regenAlertMuted) {
+        val activeNow = telemetry.latest.isActiveRegen
+        if (activeNow && !prevActiveRegen && !regenAlertMuted) {
+            triggerActiveRegenAlert(context)
+        }
+        prevActiveRegen = activeNow
+    }
 
     LaunchedEffect(snackbarMessage) {
         val msg = snackbarMessage
@@ -184,6 +223,34 @@ fun NavaraDiagApp(viewModel: DiagnosticViewModel = viewModel()) {
                 }
             }
         }
+    }
+
+    val exportBackupJsonLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        val snap = pendingExportBackup
+        if (uri != null && snap != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(viewModel.buildBackupJsonExport(snap).toByteArray(Charsets.UTF_8))
+                }
+            }
+        }
+        pendingExportBackup = null
+    }
+
+    val exportBackupTxtLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        val snap = pendingExportBackup
+        if (uri != null && snap != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(viewModel.buildBackupTextExport(snap).toByteArray(Charsets.UTF_8))
+                }
+            }
+        }
+        pendingExportBackup = null
     }
 
     // Runtime BLE permission launcher (Android 12+ BLUETOOTH_SCAN/CONNECT, legacy location <= 30)
@@ -322,6 +389,8 @@ fun NavaraDiagApp(viewModel: DiagnosticViewModel = viewModel()) {
                         connection = connection,
                         safety = safety,
                         blockedCount = blockedCount,
+                        lastAdapter = lastAdapter,
+                        onReconnectLastAdapter = viewModel::reconnectLastAdapter,
                         onOpenConnectionSheet = { showConnectionDialog = true },
                         onToggleLockClick = { showSafetyDialog = true },
                         onOpenWireDrawer = { showWireSheet = true },
@@ -338,6 +407,10 @@ fun NavaraDiagApp(viewModel: DiagnosticViewModel = viewModel()) {
                                     telemetry = telemetry,
                                     connection = connection,
                                     sessions = drivingSessions,
+                                    keepScreenOn = keepScreenOn,
+                                    regenAlertMuted = regenAlertMuted,
+                                    onToggleKeepScreenOn = viewModel::toggleKeepScreenOn,
+                                    onToggleRegenAlertMuted = viewModel::toggleRegenAlertMuted,
                                     onTogglePolling = viewModel::togglePolling,
                                     onToggleRecordCsv = viewModel::toggleCsvRecording,
                                     onExportCsv = {
@@ -377,8 +450,10 @@ fun NavaraDiagApp(viewModel: DiagnosticViewModel = viewModel()) {
                                 DdtScreen(
                                     state = ddtState,
                                     backups = backups,
+                                    selectedBackupForInspect = selectedBackupForInspect,
                                     safety = safety,
                                     isLiveTransport = connection.isLiveTransport,
+                                    parseBackupPayload = viewModel::parseBackupPayload,
                                     onFilterChange = viewModel::updateDdtFilter,
                                     onImportV5EcuZip = {
                                         importV5ZipLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
@@ -390,7 +465,17 @@ fun NavaraDiagApp(viewModel: DiagnosticViewModel = viewModel()) {
                                     onDismissDryRun = viewModel::dismissDdtWriteDryRun,
                                     onConfirmExecuteWrite = viewModel::executeDdtWrite,
                                     onRollbackSnapshot = viewModel::rollbackFromSnapshot,
-                                    onBackupSid309Injectors = viewModel::captureLiveSid309InjectorBackup
+                                    onBackupSid309Injectors = viewModel::captureLiveSid309InjectorBackup,
+                                    onInspectBackup = viewModel::openBackupInspector,
+                                    onDismissBackupInspector = viewModel::dismissBackupInspector,
+                                    onExportBackupJson = { snap ->
+                                        pendingExportBackup = snap
+                                        exportBackupJsonLauncher.launch("navara_backup_${snap.ecuName}_${snap.id}.json")
+                                    },
+                                    onExportBackupTxt = { snap ->
+                                        pendingExportBackup = snap
+                                        exportBackupTxtLauncher.launch("navara_backup_${snap.ecuName}_${snap.id}.txt")
+                                    }
                                 )
                             }
 
@@ -427,9 +512,11 @@ fun NavaraDiagApp(viewModel: DiagnosticViewModel = viewModel()) {
     if (showConnectionDialog) {
         AdapterConnectionDialog(
             connection = connection,
+            lastAdapter = lastAdapter,
             bleDevices = bleDevices,
             pairedBtDevices = pairedBtDevices,
             isBleScanning = isBleScanning,
+            onReconnectLastAdapter = viewModel::reconnectLastAdapter,
             onConnectReplay = viewModel::connectReplay,
             onConnectTcp = viewModel::connectTcp,
             onRequestBleScan = requestBleScanWithPermissions,
@@ -448,5 +535,34 @@ fun NavaraDiagApp(viewModel: DiagnosticViewModel = viewModel()) {
             onExportWireLog = { exportWireLogLauncher.launch("navara_wire_audit.csv") },
             onDismiss = { showWireSheet = false }
         )
+    }
+}
+
+private suspend fun triggerActiveRegenAlert(context: Context) {
+    runCatching {
+        val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+            vm?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        }
+        if (vibrator?.hasVibrator() == true) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator.vibrate(VibrationEffect.createOneShot(350L, VibrationEffect.DEFAULT_AMPLITUDE))
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(350L)
+            }
+        }
+    }
+    runCatching {
+        val tone = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 85)
+        try {
+            tone.startTone(ToneGenerator.TONE_PROP_BEEP2, 350)
+            delay(400L)
+        } finally {
+            tone.release()
+        }
     }
 }

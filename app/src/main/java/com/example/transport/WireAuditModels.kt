@@ -62,6 +62,30 @@ class ElmTransportException(
     cause: Throwable? = null
 ) : Exception(message, cause)
 
+/**
+ * Non-fatal single-command timeout (e.g., unequipped CAN module or slow ECU response).
+ * Distinct from [ElmTransportException] so ElmWorker increments consecutiveErrors without
+ * immediately dropping the Bluetooth/TCP socket on strike 1 (disconnects at >= 5 strikes).
+ */
+class ElmCommandTimeoutException(
+    message: String,
+    cause: Throwable? = null
+) : Exception(message, cause)
+
+@Serializable
+data class LastAdapterConfig(
+    val type: String, // "BT_CLASSIC", "BLE", "TCP"
+    val name: String,
+    val addressOrHost: String,
+    val port: Int = 35000
+) {
+    val displayLabel: String
+        get() = when (type) {
+            "TCP" -> "$addressOrHost:$port"
+            else -> name.ifBlank { addressOrHost }
+        }
+}
+
 data class ConnectionState(
     val connected: Boolean = false,
     val uri: String = "replay://default",

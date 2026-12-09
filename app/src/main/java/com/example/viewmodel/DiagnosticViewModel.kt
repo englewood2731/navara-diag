@@ -36,11 +36,13 @@ import com.example.engines.ScannedModuleResult
 import com.example.engines.TelemetryEngine
 import com.example.engines.TelemetryState
 import com.example.engines.VehicleModuleSpec
+import com.example.engines.BackupPayload
 import com.example.transport.BleDeviceInfo
 import com.example.transport.BleTransport
 import com.example.transport.BluetoothClassicTransport
 import com.example.transport.ConnectionState
 import com.example.transport.ElmWorker
+import com.example.transport.LastAdapterConfig
 import com.example.transport.PairedBtDeviceInfo
 import com.example.transport.ReadOnlyViolationException
 import com.example.transport.ReplayOnlyCommandException
@@ -49,6 +51,8 @@ import com.example.transport.SafetyGate
 import com.example.transport.SafetyState
 import com.example.transport.TcpTransport
 import com.example.transport.WireEvent
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -92,6 +96,9 @@ data class DdtUiState(
 )
 
 class DiagnosticViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val prefs = application.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val prefsJson = Json { ignoreUnknownKeys = true }
 
     private val database = DiagnosticDatabase.getInstance(application)
     private val repository = DiagnosticRepository(database)
@@ -155,6 +162,18 @@ class DiagnosticViewModel(application: Application) : AndroidViewModel(applicati
     private val _isBleScanning = MutableStateFlow(false)
     val isBleScanning: StateFlow<Boolean> = _isBleScanning.asStateFlow()
 
+    private val _keepScreenOn = MutableStateFlow(prefs.getBoolean(KEY_KEEP_SCREEN_ON, false))
+    val keepScreenOn: StateFlow<Boolean> = _keepScreenOn.asStateFlow()
+
+    private val _regenAlertMuted = MutableStateFlow(prefs.getBoolean(KEY_REGEN_ALERT_MUTED, false))
+    val regenAlertMuted: StateFlow<Boolean> = _regenAlertMuted.asStateFlow()
+
+    private val _lastAdapter = MutableStateFlow(loadSavedLastAdapter())
+    val lastAdapter: StateFlow<LastAdapterConfig?> = _lastAdapter.asStateFlow()
+
+    private val _selectedBackupForInspect = MutableStateFlow<BackupSnapshotEntity?>(null)
+    val selectedBackupForInspect: StateFlow<BackupSnapshotEntity?> = _selectedBackupForInspect.asStateFlow()
+
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
 
@@ -195,12 +214,52 @@ class DiagnosticViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             runCatching {
                 worker.connect(ReplayTransport("replay://default"))
-                telemetryEngine.startPolling(1000L)
+                telemetryEngine.startPolling()
                 telemetryEngine.readDpfForensicsSnapshot()
                 if (firstEcu != null && firstScreen != null) {
                     readDdtScreen(firstEcu, firstScreen)
                 }
             }
+        }
+    }
+
+    private fun loadSavedLastAdapter(): LastAdapterConfig? {
+        val raw = prefs.getString(KEY_LAST_ADAPTER, null) ?: return null
+        return runCatching { prefsJson.decodeFromString<LastAdapterConfig>(raw) }.getOrNull()
+    }
+
+    private fun saveLastAdapter(config: LastAdapterConfig) {
+        _lastAdapter.value = config
+        runCatching {
+            prefs.edit().putString(KEY_LAST_ADAPTER, prefsJson.encodeToString(config)).apply()
+        }
+    }
+
+    fun toggleKeepScreenOn() {
+        val next = !_keepScreenOn.value
+        _keepScreenOn.value = next
+        prefs.edit().putBoolean(KEY_KEEP_SCREEN_ON, next).apply()
+        postMessage(if (next) "Keep Screen On enabled for driving logs" else "Keep Screen On disabled")
+    }
+
+    fun toggleRegenAlertMuted() {
+        val next = !_regenAlertMuted.value
+        _regenAlertMuted.value = next
+        prefs.edit().putBoolean(KEY_REGEN_ALERT_MUTED, next).apply()
+        postMessage(if (next) "Active DPF regen chime & vibration muted" else "Active DPF regen chime & vibration enabled")
+    }
+
+    fun reconnectLastAdapter() {
+        val saved = _lastAdapter.value
+        if (saved == null) {
+            postMessage("No previous adapter saved yet.")
+            return
+        }
+        when (saved.type) {
+            "BT_CLASSIC" -> connectBluetoothClassic(saved.addressOrHost, saved.name)
+            "BLE" -> connectBle(saved.addressOrHost, saved.name)
+            "TCP" -> connectTcp(saved.addressOrHost, saved.port)
+            else -> postMessage("Unsupported saved adapter type: ${saved.type}")
         }
     }
 
@@ -219,7 +278,7 @@ class DiagnosticViewModel(application: Application) : AndroidViewModel(applicati
             telemetryEngine.stopPolling()
             runCatching {
                 worker.connect(ReplayTransport("replay://default"))
-                telemetryEngine.startPolling(1000L)
+                telemetryEngine.startPolling()
                 postMessage("Connected to Offline Replay (READ_ONLY locked)")
             }.onFailure { postMessage("Replay connect error: ${it.message}") }
         }
@@ -235,7 +294,8 @@ class DiagnosticViewModel(application: Application) : AndroidViewModel(applicati
             telemetryEngine.stopPolling()
             runCatching {
                 worker.connect(TcpTransport(cleanHost, port))
-                telemetryEngine.startPolling(1000L)
+                saveLastAdapter(LastAdapterConfig("TCP", "TCP $cleanHost:$port", cleanHost, port))
+                telemetryEngine.startPolling()
                 postMessage("Connected TCP Bridge $cleanHost:$port (READ_ONLY)")
             }.onFailure {
                 postMessage("TCP Bridge failed: ${it.message}")
@@ -249,7 +309,8 @@ class DiagnosticViewModel(application: Application) : AndroidViewModel(applicati
             telemetryEngine.stopPolling()
             runCatching {
                 worker.connect(BleTransport(getApplication(), address, name))
-                telemetryEngine.startPolling(1000L)
+                saveLastAdapter(LastAdapterConfig("BLE", name, address))
+                telemetryEngine.startPolling()
                 postMessage("Connected BLE $name (READ_ONLY)")
             }.onFailure {
                 postMessage("BLE connect failed: ${it.message}")
@@ -263,7 +324,8 @@ class DiagnosticViewModel(application: Application) : AndroidViewModel(applicati
             telemetryEngine.stopPolling()
             runCatching {
                 worker.connect(BluetoothClassicTransport(getApplication(), address, name))
-                telemetryEngine.startPolling(1000L)
+                saveLastAdapter(LastAdapterConfig("BT_CLASSIC", name, address))
+                telemetryEngine.startPolling()
                 postMessage("Connected BT Classic $name (READ_ONLY)")
             }.onFailure {
                 postMessage("BT Classic connect failed: ${it.message}")
@@ -395,7 +457,7 @@ class DiagnosticViewModel(application: Application) : AndroidViewModel(applicati
 
     fun togglePolling() {
         if (telemetryState.value.isPolling) telemetryEngine.stopPolling()
-        else telemetryEngine.startPolling(1000L)
+        else telemetryEngine.startPolling()
     }
 
     fun toggleCsvRecording() {
@@ -403,7 +465,7 @@ class DiagnosticViewModel(application: Application) : AndroidViewModel(applicati
             telemetryEngine.stopCsvRecording()
             postMessage("Driving CSV log saved (${telemetryState.value.recordedRowCount} rows)")
         } else {
-            if (!telemetryState.value.isPolling) telemetryEngine.startPolling(1000L)
+            if (!telemetryState.value.isPolling) telemetryEngine.startPolling()
             telemetryEngine.startCsvRecording()
             postMessage("CSV driving recorder started")
         }
@@ -630,15 +692,40 @@ class DiagnosticViewModel(application: Application) : AndroidViewModel(applicati
                 val snap = backupEngine.snapshotTarget(
                     ecuName = "SID309",
                     target = ElmWorker.EcuTarget("7E0", "7E8", flowControl = true),
-                    reason = "Manual READ_ONLY SID309 Injector Backup"
+                    reason = "Manual READ_ONLY SID309 Injector Backup",
+                    allowPartial = true
                 )
-                postMessage("SID309 Injector Backup #${snap.id} saved (${snap.didCount} DIDs incl. I2C/CKS/ICVA)")
+                val payload = backupEngine.parsePayload(snap)
+                if (payload.isPartial) {
+                    postMessage(
+                        "PARTIAL SID309 Backup #${snap.id} saved (${snap.didCount} DIDs; missing ${payload.missingDids.size}: ${payload.missingDids.joinToString()})"
+                    )
+                } else {
+                    postMessage("SID309 Injector Backup #${snap.id} saved (${snap.didCount} DIDs incl. all 12 I2C/CKS/ICVA)")
+                }
             }.onFailure {
                 postMessage("SID309 injector backup failed: ${it.message}")
             }
             _ddtState.value = _ddtState.value.copy(isBackingUpSid309 = false)
         }
     }
+
+    fun openBackupInspector(entity: BackupSnapshotEntity) {
+        _selectedBackupForInspect.value = entity
+    }
+
+    fun dismissBackupInspector() {
+        _selectedBackupForInspect.value = null
+    }
+
+    fun parseBackupPayload(entity: BackupSnapshotEntity): BackupPayload =
+        backupEngine.parsePayload(entity)
+
+    fun buildBackupJsonExport(entity: BackupSnapshotEntity): String =
+        backupEngine.formatSnapshotJson(entity)
+
+    fun buildBackupTextExport(entity: BackupSnapshotEntity): String =
+        backupEngine.formatSnapshotPlainText(entity)
 
     fun stageDdtWriteDryRun(
         ecu: DdtEcuSpec,
@@ -807,5 +894,12 @@ class DiagnosticViewModel(application: Application) : AndroidViewModel(applicati
         stopBleScan()
         telemetryEngine.stopPolling()
         super.onCleared()
+    }
+
+    companion object {
+        private const val PREFS_NAME = "navara_diag_prefs"
+        private const val KEY_KEEP_SCREEN_ON = "keep_screen_on"
+        private const val KEY_REGEN_ALERT_MUTED = "regen_alert_muted"
+        private const val KEY_LAST_ADAPTER = "last_adapter_json"
     }
 }

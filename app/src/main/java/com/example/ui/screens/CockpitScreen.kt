@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -14,16 +15,20 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -57,6 +62,10 @@ fun CockpitScreen(
     telemetry: TelemetryState,
     connection: ConnectionState,
     sessions: List<DrivingLogSessionEntity>,
+    keepScreenOn: Boolean,
+    regenAlertMuted: Boolean,
+    onToggleKeepScreenOn: () -> Unit,
+    onToggleRegenAlertMuted: () -> Unit,
     onTogglePolling: () -> Unit,
     onToggleRecordCsv: () -> Unit,
     onExportCsv: () -> Unit,
@@ -157,6 +166,51 @@ fun CockpitScreen(
                                 modifier = Modifier.testTag("sim_regen_toggle_chip")
                             )
                         }
+                    }
+
+                    // Road-readiness toggles: Keep Screen On + Active Regen Chime/Vibrate Alert
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = keepScreenOn,
+                            onClick = onToggleKeepScreenOn,
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.WbSunny,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = if (keepScreenOn) "Screen On" else "Screen Auto",
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            },
+                            modifier = Modifier.testTag("keep_screen_on_chip")
+                        )
+                        FilterChip(
+                            selected = !regenAlertMuted,
+                            onClick = onToggleRegenAlertMuted,
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (regenAlertMuted) Icons.Default.NotificationsOff else Icons.Default.NotificationsActive,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = if (regenAlertMuted) "Regen Alert Muted" else "Regen Alert ON",
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            },
+                            modifier = Modifier.testTag("regen_alert_mute_chip")
+                        )
                     }
 
                     Row(

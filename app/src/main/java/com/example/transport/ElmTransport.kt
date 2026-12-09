@@ -14,9 +14,12 @@ import android.bluetooth.BluetoothStatusCodes
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -26,6 +29,7 @@ import java.io.BufferedInputStream
 import java.io.OutputStream
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
@@ -500,6 +504,7 @@ class TcpTransport(
 
                 val sb = StringBuilder()
                 val deadline = System.currentTimeMillis() + timeoutMs
+                var sawPrompt = false
                 while (System.currentTimeMillis() < deadline) {
                     val b = inp.read()
                     if (b == -1) {
@@ -508,9 +513,19 @@ class TcpTransport(
                     }
                     val ch = b.toChar()
                     sb.append(ch)
-                    if (ch == '>') break
+                    if (ch == '>') {
+                        sawPrompt = true
+                        break
+                    }
+                }
+                if (!sawPrompt && sb.isEmpty()) {
+                    throw ElmCommandTimeoutException("TCP timeout waiting for '>' on $command")
                 }
                 sb.toString()
+            } catch (e: SocketTimeoutException) {
+                throw ElmCommandTimeoutException("TCP read timeout (${timeoutMs}ms) on $command", e)
+            } catch (e: ElmCommandTimeoutException) {
+                throw e
             } catch (e: ElmTransportException) {
                 throw e
             } catch (e: Exception) {
@@ -624,9 +639,11 @@ class BluetoothClassicTransport(
                     }
                 }
                 if (sb.isEmpty()) {
-                    throw ElmTransportException("BT Classic timeout waiting for '>' on $command")
+                    throw ElmCommandTimeoutException("BT Classic timeout waiting for '>' on $command")
                 }
                 sb.toString()
+            } catch (e: ElmCommandTimeoutException) {
+                throw e
             } catch (e: ElmTransportException) {
                 throw e
             } catch (e: Exception) {
@@ -667,6 +684,8 @@ class BleTransport(
     private var negotiatedMtu: Int = 23
 
     private val notificationsEnabled = AtomicBoolean(false)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var mtuFallbackRunnable: Runnable? = null
     private var connectDeferred: CompletableDeferred<Unit>? = null
     private var responseDeferred: CompletableDeferred<String>? = null
     private var chunkWriteDeferred: CompletableDeferred<Unit>? = null
@@ -739,17 +758,29 @@ class BleTransport(
             }
 
             // Request MTU 247 after service discovery; fall back gracefully to 23 if rejected
+            // OR if the BLE stack never invokes onMtuChanged within 1500ms.
             val mtuRequested = runCatching { g.requestMtu(TARGET_MTU) }.getOrDefault(false)
             if (!mtuRequested) {
                 negotiatedMtu = 23
                 if (notificationsEnabled.compareAndSet(false, true)) {
                     enableNotifications(g, nc)
                 }
+            } else {
+                cancelMtuFallbackTimer()
+                val fallback = Runnable {
+                    if (notificationsEnabled.compareAndSet(false, true)) {
+                        negotiatedMtu = 23
+                        enableNotifications(g, nc)
+                    }
+                }
+                mtuFallbackRunnable = fallback
+                mainHandler.postDelayed(fallback, MTU_FALLBACK_TIMEOUT_MS)
             }
         }
 
         @SuppressLint("MissingPermission")
         override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) {
+            cancelMtuFallbackTimer()
             negotiatedMtu = if (status == BluetoothGatt.GATT_SUCCESS && mtu >= 23) mtu else 23
             val nc = notifyChar
             if (nc != null) {
@@ -887,8 +918,14 @@ class BleTransport(
         }
     }
 
+    private fun cancelMtuFallbackTimer() {
+        mtuFallbackRunnable?.let { mainHandler.removeCallbacks(it) }
+        mtuFallbackRunnable = null
+    }
+
     @SuppressLint("MissingPermission")
     override suspend fun disconnect() {
+        cancelMtuFallbackTimer()
         isConnected = false
         notificationsEnabled.set(false)
         runCatching { gatt?.disconnect() }
@@ -948,13 +985,24 @@ class BleTransport(
             chunkWriteDeferred = null
         }
 
-        withTimeout(timeoutMs) {
-            deferred.await()
+        try {
+            withTimeout(timeoutMs) {
+                deferred.await()
+            }
+        } catch (e: TimeoutCancellationException) {
+            synchronized(rxBuffer) {
+                if (responseDeferred === deferred) {
+                    responseDeferred = null
+                }
+                rxBuffer.clear()
+            }
+            throw ElmCommandTimeoutException("BLE timeout (${timeoutMs}ms) waiting for '>' on $command", e)
         }
     }
 
     companion object {
         const val TARGET_MTU = 247
+        const val MTU_FALLBACK_TIMEOUT_MS = 1500L
         private val CCCD_UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
 
         /** Splits outgoing BLE GATT writes into chunks of max (MTU - 3) bytes (minimum 20). */

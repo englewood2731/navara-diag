@@ -51,11 +51,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.BackupSnapshotEntity
+import com.example.engines.BackupEngine
+import com.example.engines.BackupPayload
 import com.example.engines.DdtEcuSpec
 import com.example.engines.DdtScreenSpec
 import com.example.engines.DdtWriteDryRun
 import com.example.engines.DecodedDdtField
 import com.example.transport.SafetyState
+import com.example.ui.components.BackupSnapshotInspectorDialog
 import com.example.ui.components.ReadOnlyBadge
 import com.example.ui.components.ReplayOnlyBadge
 import com.example.ui.components.RiskTierBadge
@@ -70,8 +73,10 @@ import java.util.Locale
 fun DdtScreen(
     state: DdtUiState,
     backups: List<BackupSnapshotEntity>,
+    selectedBackupForInspect: BackupSnapshotEntity?,
     safety: SafetyState,
     isLiveTransport: Boolean,
+    parseBackupPayload: (BackupSnapshotEntity) -> BackupPayload,
     onFilterChange: (String) -> Unit,
     onImportV5EcuZip: () -> Unit,
     onSelectEcu: (DdtEcuSpec) -> Unit,
@@ -82,6 +87,10 @@ fun DdtScreen(
     onConfirmExecuteWrite: () -> Unit,
     onRollbackSnapshot: (BackupSnapshotEntity) -> Unit,
     onBackupSid309Injectors: () -> Unit,
+    onInspectBackup: (BackupSnapshotEntity) -> Unit,
+    onDismissBackupInspector: () -> Unit,
+    onExportBackupJson: (BackupSnapshotEntity) -> Unit,
+    onExportBackupTxt: (BackupSnapshotEntity) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val tc = LocalTelemetryColors.current
@@ -468,27 +477,50 @@ fun DdtScreen(
                     } else {
                         val fmt = SimpleDateFormat("dd MMM HH:mm:ss", Locale.US)
                         backups.take(8).forEach { snap ->
+                            val isPartial = snap.snapshotType == BackupEngine.SNAPSHOT_TYPE_INJECTOR_PARTIAL
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
                                     .background(tc.deepRecess, RoundedCornerShape(8.dp))
-                                    .padding(10.dp),
+                                    .clickable { onInspectBackup(snap) }
+                                    .padding(10.dp)
+                                    .testTag("inspect_backup_${snap.id}"),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "#${snap.id} • ${snap.ecuName} (${snap.snapshotType})",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (isPartial) tc.racingAmber else tc.safeEmerald
+                                        )
+                                        if (isPartial) {
+                                            Surface(
+                                                shape = RoundedCornerShape(4.dp),
+                                                color = tc.racingAmberContainer,
+                                                border = BorderStroke(1.dp, tc.racingAmber)
+                                            ) {
+                                                Text(
+                                                    text = "PARTIAL",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                    color = tc.racingAmber,
+                                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
+                                    }
                                     Text(
-                                        text = "#${snap.id} • ${snap.ecuName} (${snap.snapshotType})",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = tc.safeEmerald
-                                    )
-                                    Text(
-                                        text = "${snap.reason} • ${snap.didCount} DIDs • ${fmt.format(Date(snap.timestampMs))}",
+                                        text = "${snap.reason} • ${snap.didCount} DIDs • ${fmt.format(Date(snap.timestampMs))} • Tap to inspect",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = tc.mutedText
                                     )
                                 }
-                                if (snap.snapshotType == "DDT_ROLLBACK") {
+                                if (snap.snapshotType == BackupEngine.SNAPSHOT_TYPE_DDT_ROLLBACK) {
                                     OutlinedButton(
                                         onClick = { onRollbackSnapshot(snap) },
                                         enabled = !state.isWritingOrRollingBack,
@@ -560,6 +592,20 @@ fun DdtScreen(
             isWriting = state.isWritingOrRollingBack,
             onDismiss = onDismissDryRun,
             onExecute = onConfirmExecuteWrite
+        )
+    }
+
+    // Backup Snapshot Inspector Modal (VIN, Part Number, Ident 2180, Cyl 1-4 Injector Codes & Export)
+    if (selectedBackupForInspect != null) {
+        val parsedPayload = remember(selectedBackupForInspect.id, selectedBackupForInspect.payloadJson) {
+            parseBackupPayload(selectedBackupForInspect)
+        }
+        BackupSnapshotInspectorDialog(
+            snapshot = selectedBackupForInspect,
+            payload = parsedPayload,
+            onExportJson = { onExportBackupJson(selectedBackupForInspect) },
+            onExportTxt = { onExportBackupTxt(selectedBackupForInspect) },
+            onDismiss = onDismissBackupInspector
         )
     }
 }

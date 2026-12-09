@@ -2,6 +2,7 @@ package com.example
 
 import com.example.data.InMemoryBackupSnapshotStore
 import com.example.engines.BackupEngine
+import com.example.engines.BackupRequiredException
 import com.example.engines.ClipEngine
 import com.example.engines.DdtEngine
 import com.example.engines.DdtFieldSpec
@@ -10,7 +11,9 @@ import com.example.engines.TelemetryEngine
 import com.example.engines.TelemetrySample
 import com.example.transport.BleTransport
 import com.example.transport.BluetoothClassicTransport
+import com.example.transport.ElmCommandTimeoutException
 import com.example.transport.ElmTransport
+import com.example.transport.ElmTransportException
 import com.example.transport.ElmWorker
 import com.example.transport.IsoTpReassembler
 import com.example.transport.ReadOnlyViolationException
@@ -757,6 +760,7 @@ class NavaraDiagnosticSuiteTest {
         assertTrue(UUID.fromString("00002af0-0000-1000-8000-00805f9b34fb") in BleTransport.KNOWN_NOTIFY_UUIDS)
         assertTrue(UUID.fromString("00002af1-0000-1000-8000-00805f9b34fb") in BleTransport.KNOWN_WRITE_UUIDS)
         assertEquals(247, BleTransport.TARGET_MTU)
+        assertEquals(1500L, BleTransport.MTU_FALLBACK_TIMEOUT_MS)
 
         // Default MTU 23 -> 20-byte chunks
         val payload = "2E24FD80000000112233445566\r".toByteArray(Charsets.US_ASCII)
@@ -770,5 +774,240 @@ class NavaraDiagnosticSuiteTest {
         val negotiatedChunks = BleTransport.chunkPayloadForMtu(payload, mtu = 247)
         assertEquals(1, negotiatedChunks.size)
         assertEquals(payload.toList(), negotiatedChunks[0].toList())
+    }
+
+    // ---- Road-Readiness Pass: Tiered Fast/Slow Telemetry Polling ----
+
+    @Test
+    fun telemetryEngine_tieredPolling_pollsSlowTierEvery5thTick_andRetainsLastKnownValues() = runBlocking {
+        assertEquals(5, TelemetryEngine.SLOW_TIER_INTERVAL_TICKS)
+        assertEquals(150L, TelemetryEngine.LIVE_POLL_DELAY_MS)
+        assertEquals(900L, TelemetryEngine.REPLAY_POLL_DELAY_MS)
+
+        val backingReplay = ReplayTransport(enableDynamicDrift = false).apply { deterministicFixtureMode = true }
+        val sentCmds = mutableListOf<String>()
+        val spyLiveTransport = object : ElmTransport {
+            override val uri: String = "ble://AA:BB:CC:DD:EE:FF"
+            override val label: String = "BLE Veepeak"
+            override val isConnected: Boolean get() = backingReplay.isConnected
+            override suspend fun connect() = backingReplay.connect()
+            override suspend fun disconnect() = backingReplay.disconnect()
+            override suspend fun sendCommand(command: String, timeoutMs: Long): String {
+                sentCmds.add(command.trim().uppercase())
+                return backingReplay.sendCommand(command, timeoutMs)
+            }
+        }
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val worker = ElmWorker(scope = scope)
+            worker.connect(spyLiveTransport)
+            val telemetry = TelemetryEngine(worker = worker, scope = scope)
+
+            val fastCmds = setOf("22242C", "222542", "222442", "222441", "222056", "22280D", "010C", "222401")
+            val slowCmds = setOf("222439", "2224F3", "222432", "222001", "22211B", "222558", "010D")
+
+            // Tick 0: polls BOTH Fast Tier and Slow Tier
+            sentCmds.clear()
+            val tick0 = telemetry.pollNextTieredSample()
+            assertTrue("Tick 0 must poll all fast commands", sentCmds.containsAll(fastCmds))
+            assertTrue("Tick 0 must poll all slow commands", sentCmds.containsAll(slowCmds))
+            assertEquals(127.2, tick0.egtPreTurboC, 0.05)
+            assertEquals(2.74, tick0.oilDilutionPct, 0.02)
+            assertEquals(342, tick0.distanceSinceRegenKm)
+
+            // Ticks 1..4: poll ONLY Fast Tier and retain last-known Slow Tier values
+            for (tick in 1..4) {
+                sentCmds.clear()
+                val s = telemetry.pollNextTieredSample()
+                assertTrue("Tick $tick must poll all fast commands", sentCmds.containsAll(fastCmds))
+                slowCmds.forEach { slowCmd ->
+                    assertFalse("Tick $tick must skip slow command $slowCmd", slowCmd in sentCmds)
+                }
+                assertEquals(tick0.egtPreTurboC, s.egtPreTurboC, 0.01)
+                assertEquals(tick0.egtPreCatC, s.egtPreCatC, 0.01)
+                assertEquals(tick0.egtSetpointC, s.egtSetpointC, 0.01)
+                assertEquals(tick0.coolantTempC, s.coolantTempC, 0.01)
+                assertEquals(tick0.oilDilutionPct, s.oilDilutionPct, 0.01)
+                assertEquals(tick0.distanceSinceRegenKm, s.distanceSinceRegenKm)
+                assertEquals(tick0.speedKmh, s.speedKmh)
+            }
+
+            // Tick 5: polls Slow Tier again!
+            sentCmds.clear()
+            telemetry.pollNextTieredSample()
+            assertTrue("Tick 5 must poll all fast commands", sentCmds.containsAll(fastCmds))
+            assertTrue("Tick 5 must poll all slow commands again", sentCmds.containsAll(slowCmds))
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    // ---- Road-Readiness Pass: Partial Manual Backup vs Strict Pre-Write Backup ----
+
+    @Test
+    fun backupEngine_partialManualSnapshotSavesPartial_whilePreWriteStrictlyRefuses() = runBlocking {
+        val backingReplay = ReplayTransport(enableDynamicDrift = false).apply { deterministicFixtureMode = true }
+        // Simulate a live SID309 ECU returning NRC 0x31 (Request Out Of Range) on FE63 & FE64
+        val partialSidTransport = object : ElmTransport {
+            override val uri: String = "bt://00:11:22:33:44:55"
+            override val label: String = "BT Classic VEEPEAK"
+            override val isConnected: Boolean get() = backingReplay.isConnected
+            override suspend fun connect() = backingReplay.connect()
+            override suspend fun disconnect() = backingReplay.disconnect()
+            override suspend fun sendCommand(command: String, timeoutMs: Long): String {
+                val cmd = command.trim().uppercase()
+                if (cmd == "22FE63" || cmd == "22FE64") {
+                    return "7F2231\r\r>" // NRC 0x31 RequestOutOfRange
+                }
+                return backingReplay.sendCommand(command, timeoutMs)
+            }
+        }
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val worker = ElmWorker(scope = scope)
+            worker.connect(partialSidTransport)
+            val store = InMemoryBackupSnapshotStore()
+            val backupEngine = BackupEngine(worker, store)
+            val sidTarget = ElmWorker.EcuTarget("7E0", "7E8")
+
+            // 1. Strict pre-write backup (allowPartial = false) MUST refuse with BackupRequiredException
+            try {
+                backupEngine.snapshotTarget("SID309", sidTarget, "Pre-write strict check", allowPartial = false)
+                fail("Strict pre-write backup must refuse when FE63/FE64 return NRC 0x31")
+            } catch (e: BackupRequiredException) {
+                assertTrue(e.message!!.contains("FE63"))
+                assertTrue(e.message!!.contains("FE64"))
+            }
+
+            // 2. Manual READ_ONLY backup (allowPartial = true) saves captured codes flagged PARTIAL
+            val partialSnap = backupEngine.snapshotTarget(
+                ecuName = "SID309",
+                target = sidTarget,
+                reason = "Manual READ_ONLY SID309 Injector Backup",
+                allowPartial = true
+            )
+            assertEquals(BackupEngine.SNAPSHOT_TYPE_INJECTOR_PARTIAL, partialSnap.snapshotType)
+            val payload = backupEngine.parsePayload(partialSnap)
+            assertTrue(payload.isPartial)
+            assertEquals(listOf("FE63", "FE64"), payload.missingDids)
+            assertEquals(10, payload.injectorCodesAscii.size) // 4 I2C + 4 CKS + 2 ICVA preserved
+            assertTrue("FD0D" in payload.didValues)
+            assertTrue("FE61" in payload.didValues)
+            assertTrue("F187" in payload.didValues)
+            assertTrue("F190" in payload.didValues)
+            assertTrue("2180" in payload.didValues)
+
+            // 3. Plain-text and JSON formatters include decoded VIN, Part Number, Cyl 1-4, and PARTIAL status
+            val txt = backupEngine.formatSnapshotPlainText(partialSnap)
+            assertTrue(txt.contains("PARTIAL"))
+            assertTrue(txt.contains("237104JM0A"))
+            assertTrue(txt.contains("MNTCBND23A0012345"))
+            assertTrue(txt.contains("A10"))
+            assertTrue(txt.contains("FE63"))
+            assertTrue(txt.contains("FE64"))
+
+            val jsonOut = backupEngine.formatSnapshotJson(partialSnap)
+            assertTrue(jsonOut.contains("\"isPartial\": true"))
+            assertTrue(jsonOut.contains("FE63"))
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    // ---- Road-Readiness Pass: Single-Timeout Survival vs 5-Strike Watchdog Disconnect ----
+
+    @Test
+    fun elmWorker_survivesSingleCommandTimeout_andDisconnectsOn5StrikesOrFatalError() = runBlocking {
+        var forceTimeout = false
+        var forceFatal = false
+        var connectedFlag = false
+        val backingReplay = ReplayTransport(enableDynamicDrift = false).apply { deterministicFixtureMode = true }
+
+        val flakyLiveTransport = object : ElmTransport {
+            override val uri: String = "ble://11:22:33:44:55:66"
+            override val label: String = "BLE Veepeak Flaky"
+            override val isConnected: Boolean get() = connectedFlag
+            override suspend fun connect() {
+                backingReplay.connect()
+                connectedFlag = true
+            }
+            override suspend fun disconnect() {
+                connectedFlag = false
+                backingReplay.disconnect()
+            }
+            override suspend fun sendCommand(command: String, timeoutMs: Long): String {
+                if (forceFatal) throw ElmTransportException("Bluetooth GATT socket dropped")
+                if (forceTimeout) throw ElmCommandTimeoutException("Timeout waiting for '>' on $command")
+                return backingReplay.sendCommand(command, timeoutMs)
+            }
+        }
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val gate = SafetyGate()
+            val worker = ElmWorker(safetyGate = gate, scope = scope)
+            worker.connect(flakyLiveTransport)
+            assertTrue(worker.connectionState.value.connected)
+
+            // Arm gate so we can verify single timeouts don't drop link, while 5-strike watchdog DOES relock
+            gate.arm(120)
+            assertEquals(SafetyMode.ARMED, gate.state.value.mode)
+
+            // Strikes 1..4 of ElmCommandTimeoutException MUST keep link alive
+            forceTimeout = true
+            repeat(4) { strike ->
+                try {
+                    worker.sendRaw("22242C", ElmWorker.EcuTarget("7E0", "7E8"))
+                    fail("Expected ElmCommandTimeoutException on strike ${strike + 1}")
+                } catch (_: ElmCommandTimeoutException) {
+                    assertTrue("Link must stay connected after timeout strike ${strike + 1}", worker.connectionState.value.connected)
+                    assertTrue("Transport must remain open after strike ${strike + 1}", flakyLiveTransport.isConnected)
+                }
+            }
+
+            // A single good response resets consecutiveErrors back to 0!
+            forceTimeout = false
+            val okResp = worker.sendRaw("22242C", ElmWorker.EcuTarget("7E0", "7E8"))
+            assertTrue(okResp.contains("62242C"))
+            assertTrue(worker.connectionState.value.connected)
+
+            // Now 5 consecutive timeouts MUST trigger watchdog disconnect & SafetyGate relock to READ_ONLY
+            forceTimeout = true
+            repeat(5) { strike ->
+                try {
+                    worker.sendRaw("22242C", ElmWorker.EcuTarget("7E0", "7E8"))
+                    fail("Expected ElmCommandTimeoutException on watchdog strike ${strike + 1}")
+                } catch (_: ElmCommandTimeoutException) {
+                    if (strike < 4) {
+                        assertTrue("Link stays connected on strike ${strike + 1}", worker.connectionState.value.connected)
+                    } else {
+                        assertFalse("5th consecutive timeout must disconnect transport", worker.connectionState.value.connected)
+                        assertFalse("Underlying transport must be closed on 5th timeout", flakyLiveTransport.isConnected)
+                        assertEquals(SafetyMode.READ_ONLY, gate.state.value.mode)
+                    }
+                }
+            }
+
+            // Reconnect and verify a single fatal ElmTransportException disconnects & relocks immediately on strike 1
+            forceTimeout = false
+            forceFatal = false
+            worker.connect(flakyLiveTransport)
+            gate.arm(120)
+            assertTrue(worker.connectionState.value.connected)
+
+            forceFatal = true
+            try {
+                worker.sendRaw("22242C", ElmWorker.EcuTarget("7E0", "7E8"))
+                fail("Expected fatal ElmTransportException")
+            } catch (_: ElmTransportException) {
+                assertFalse("Fatal transport exception must disconnect immediately on strike 1", worker.connectionState.value.connected)
+                assertFalse(flakyLiveTransport.isConnected)
+                assertEquals(SafetyMode.READ_ONLY, gate.state.value.mode)
+            }
+        } finally {
+            scope.cancel()
+        }
     }
 }

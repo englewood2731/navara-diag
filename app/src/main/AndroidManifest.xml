@@ -4,6 +4,8 @@
     <!-- TCP Bridge ELM327 transport (<host>:35000) -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Active DPF regeneration haptic alert (normal install-time permission) -->
+    <uses-permission android:name="android.permission.VIBRATE" />
 
     <!-- Android 12+ BLE direct transport to Veepeak OBDCheck BLE+ -->
     <uses-permission

@@ -319,15 +319,29 @@ class ElmWorker(
             job.result.complete(response)
         } catch (e: Exception) {
             consecutiveErrors++
-            recordWire(WireDirection.SYS, headerLabel, normalized, "ERR: ${e.message}", 0L)
-            // Watchdog: drop & relock immediately on transport failure
+            val isTimeoutOnly = e is ElmCommandTimeoutException
+            recordWire(
+                direction = WireDirection.SYS,
+                header = headerLabel,
+                command = normalized,
+                response = if (isTimeoutOnly) "TIMEOUT ($consecutiveErrors/5): ${e.message}" else "ERR: ${e.message}",
+                latencyMs = 0L,
+                note = if (isTimeoutOnly && consecutiveErrors < 5) "Non-fatal command timeout; link kept alive" else ""
+            )
+            // Watchdog: drop & relock immediately on fatal transport failure, or after 5 consecutive timeouts
             if (e is ElmTransportException || consecutiveErrors >= 5) {
                 runCatching { activeTransport?.disconnect() }
                 activeTransport = null
                 invalidateHeaderCache()
-                safetyGate.disarm("Watchdog relock after transport error")
+                val relockReason = if (isTimeoutOnly) {
+                    "Watchdog relock after $consecutiveErrors consecutive command timeouts"
+                } else {
+                    "Watchdog relock after transport error"
+                }
+                safetyGate.disarm(relockReason)
                 _connectionState.value = _connectionState.value.copy(
                     connected = false,
+                    isLiveTransport = false,
                     errorMessage = e.message ?: "Transport dropped — relocked READ_ONLY"
                 )
             }

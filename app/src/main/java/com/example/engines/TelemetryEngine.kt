@@ -113,6 +113,8 @@ class TelemetryEngine(
     val state: StateFlow<TelemetryState> = _state.asStateFlow()
 
     private var pollJob: Job? = null
+    private var pollTickCounter: Int = 0
+    private var lastSlowSample: TelemetrySample? = null
     private val csvRows = mutableListOf<String>()
     private var recordingStartMs: Long = 0L
     private var recordingMaxSoot: Double = 0.0
@@ -147,14 +149,18 @@ class TelemetryEngine(
         return "222542"
     }
 
-    fun startPolling(intervalMs: Long = 900L) {
+    fun startPolling(intervalMs: Long? = null) {
         if (pollJob?.isActive == true) return
+        pollTickCounter = 0
+        lastSlowSample = null
         _state.value = _state.value.copy(isPolling = true)
         pollJob = scope.launch {
             probeDifferentialPressureDid()
             while (isActive) {
-                val sample = runCatching { pollSingleSample() }.getOrNull()
+                val includeSlow = (pollTickCounter % SLOW_TIER_INTERVAL_TICKS == 0) || lastSlowSample == null
+                val sample = runCatching { pollSingleSample(includeSlowTier = includeSlow) }.getOrNull()
                 if (sample != null) {
+                    pollTickCounter++
                     val cur = _state.value
                     val history = (cur.chartHistory + sample).takeLast(90)
                     var rowCount = cur.recordedRowCount
@@ -168,7 +174,9 @@ class TelemetryEngine(
                         recordedRowCount = rowCount
                     )
                 }
-                delay(intervalMs)
+                val cycleDelay = intervalMs
+                    ?: if (worker.isLiveTransport) LIVE_POLL_DELAY_MS else REPLAY_POLL_DELAY_MS
+                delay(cycleDelay)
             }
         }
     }
@@ -230,7 +238,26 @@ class TelemetryEngine(
         return content
     }
 
-    suspend fun pollSingleSample(): TelemetrySample {
+    /**
+     * Advances the tiered polling schedule by one tick: polls Slow Tier on tick 0, 5, 10, ...
+     * and Fast Tier only on ticks 1..4, 6..9, ... (retaining last-known slow values).
+     */
+    suspend fun pollNextTieredSample(): TelemetrySample {
+        val includeSlow = (pollTickCounter % SLOW_TIER_INTERVAL_TICKS == 0) || lastSlowSample == null
+        val sample = pollSingleSample(includeSlowTier = includeSlow)
+        pollTickCounter++
+        return sample
+    }
+
+    /**
+     * Polls one SID309 telemetry tick using two-tier scheduling:
+     * - Fast Tier (every tick): soot (242C), active dP PID, pre-DPF EGT (2442), post-DPF EGT (2441),
+     *   combustion mode (2056), post-injection (280D), RPM (010C), boost (2401).
+     * - Slow Tier (every 5th tick or when [includeSlowTier] is true): pre-turbo EGT (2439),
+     *   pre-cat EGT (24F3), setpoint (2432), coolant (2001), oil dilution (211B),
+     *   distance since regen (2558), speed (010D). Retains last-known slow values between ticks.
+     */
+    suspend fun pollSingleSample(includeSlowTier: Boolean = true): TelemetrySample {
         val target = ElmWorker.EcuTarget("7E0", "7E8", flowControl = true)
         val dpCmd = _state.value.activeDpDid
         val dpDid = dpCmd.substring(2)
@@ -246,18 +273,13 @@ class TelemetryEngine(
             return frame.bytes.copyOfRange(3, frame.bytes.size)
         }
 
+        // ---- FAST TIER (every tick) ----
         val soot = readDidBytes("242C")?.let { evaluateEquation("(A*256+B)/100", it) } ?: 0.0
         val dp = readDidBytes(dpDid)?.let { evaluateEquation("(A*256+B)-32768", it) } ?: 0.0
-        val egtTurbo = readDidBytes("2439")?.let { evaluateEquation("(A*256+B-2730)/10", it) } ?: 0.0
-        val egtPreCat = readDidBytes("24F3")?.let { evaluateEquation("(A*256+B-2730)/10", it) } ?: 0.0
         val egtPreDpf = readDidBytes("2442")?.let { evaluateEquation("(A*256+B-2730)/10", it) } ?: 0.0
         val egtPostDpf = readDidBytes("2441")?.let { evaluateEquation("(A*256+B-2730)/10", it) } ?: 0.0
-        val egtTarget = readDidBytes("2432")?.let { evaluateEquation("(A*256+B-2730)/10", it) } ?: 0.0
         val combModeCode = readDidBytes("2056")?.let { evaluateEquation("A&15", it).toInt() } ?: 1
         val postInj = readDidBytes("280D")?.let { evaluateEquation("(A*256+B)/100", it) } ?: 0.0
-        val distRegen = readDidBytes("2558")?.let { evaluateEquation("A*256+B", it).toInt() } ?: 0
-        val oilDilut = readDidBytes("211B")?.let { evaluateEquation("(A*256+B)/655.35", it) } ?: 0.0
-        val coolant = readDidBytes("2001")?.let { evaluateEquation("(A*256+B)*0.1-273", it) } ?: 0.0
         val boost = readDidBytes("2401")?.let { evaluateEquation("A*256+B", it) } ?: 0.0
 
         val rpmFrame = runCatching {
@@ -267,14 +289,42 @@ class TelemetryEngine(
             (((rpmFrame.bytes[2].toInt() and 0xFF) * 256) + (rpmFrame.bytes[3].toInt() and 0xFF)) / 4
         } else 0
 
-        val spdFrame = runCatching {
-            worker.sendUds("010D", target, expectedPrefix = "410D", priority = ElmWorker.Priority.LOW)
-        }.getOrNull()
-        val speed = if (spdFrame != null && spdFrame.bytes.size >= 3) {
-            spdFrame.bytes[2].toInt() and 0xFF
-        } else 0
+        // ---- SLOW TIER (every 5th tick; retain last-known values between ticks) ----
+        val prevSlow = lastSlowSample
+        val pollSlowNow = includeSlowTier || prevSlow == null
+        val egtTurbo: Double
+        val egtPreCat: Double
+        val egtTarget: Double
+        val coolant: Double
+        val oilDilut: Double
+        val distRegen: Int
+        val speed: Int
 
-        return TelemetrySample(
+        if (pollSlowNow) {
+            egtTurbo = readDidBytes("2439")?.let { evaluateEquation("(A*256+B-2730)/10", it) } ?: (prevSlow?.egtPreTurboC ?: 0.0)
+            egtPreCat = readDidBytes("24F3")?.let { evaluateEquation("(A*256+B-2730)/10", it) } ?: (prevSlow?.egtPreCatC ?: 0.0)
+            egtTarget = readDidBytes("2432")?.let { evaluateEquation("(A*256+B-2730)/10", it) } ?: (prevSlow?.egtSetpointC ?: 0.0)
+            coolant = readDidBytes("2001")?.let { evaluateEquation("(A*256+B)*0.1-273", it) } ?: (prevSlow?.coolantTempC ?: 0.0)
+            oilDilut = readDidBytes("211B")?.let { evaluateEquation("(A*256+B)/655.35", it) } ?: (prevSlow?.oilDilutionPct ?: 0.0)
+            distRegen = readDidBytes("2558")?.let { evaluateEquation("A*256+B", it).toInt() } ?: (prevSlow?.distanceSinceRegenKm ?: 0)
+
+            val spdFrame = runCatching {
+                worker.sendUds("010D", target, expectedPrefix = "410D", priority = ElmWorker.Priority.LOW)
+            }.getOrNull()
+            speed = if (spdFrame != null && spdFrame.bytes.size >= 3) {
+                spdFrame.bytes[2].toInt() and 0xFF
+            } else (prevSlow?.speedKmh ?: 0)
+        } else {
+            egtTurbo = prevSlow!!.egtPreTurboC
+            egtPreCat = prevSlow.egtPreCatC
+            egtTarget = prevSlow.egtSetpointC
+            coolant = prevSlow.coolantTempC
+            oilDilut = prevSlow.oilDilutionPct
+            distRegen = prevSlow.distanceSinceRegenKm
+            speed = prevSlow.speedKmh
+        }
+
+        val sample = TelemetrySample(
             timestampMs = System.currentTimeMillis(),
             sootMassG = soot,
             diffPressureHpa = dp,
@@ -294,6 +344,10 @@ class TelemetryEngine(
             rpm = rpm,
             speedKmh = speed
         )
+        if (pollSlowNow) {
+            lastSlowSample = sample
+        }
+        return sample
     }
 
     /**
@@ -417,6 +471,10 @@ class TelemetryEngine(
     }
 
     companion object {
+        const val SLOW_TIER_INTERVAL_TICKS = 5
+        const val LIVE_POLL_DELAY_MS = 150L
+        const val REPLAY_POLL_DELAY_MS = 900L
+
         const val CSV_HEADER =
             "timestamp,soot_g,dp_hpa,egt_turbo_c,egt_precat_c,egt_predpf_c,egt_postdpf_c,comb_mode,post_inj_mg,dist_regen_km,oil_dilut_pct,ect_c,boost_mbar,rpm,speed_kmh"
 

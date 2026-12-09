@@ -2,10 +2,14 @@ package com.example.engines
 
 import com.example.data.BackupSnapshotEntity
 import com.example.data.BackupSnapshotStore
+import com.example.transport.ElmTransportException
 import com.example.transport.ElmWorker
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class BackupRequiredException(message: String) : IllegalStateException(message)
 
@@ -18,7 +22,9 @@ data class BackupPayload(
     val reason: String,
     val timestampMs: Long,
     val didValues: Map<String, String>, // DID/Service ("2180" or 4-hex DID) -> raw data bytes hex
-    val injectorCodesAscii: Map<String, String> = emptyMap()
+    val injectorCodesAscii: Map<String, String> = emptyMap(),
+    val isPartial: Boolean = false,
+    val missingDids: List<String> = emptyList()
 )
 
 /**
@@ -33,7 +39,10 @@ data class BackupPayload(
  * - 22F190         : VIN + CRC
  *
  * Safe READ_ONLY live injector snapshots are enabled on live transports (TCP, BLE, Classic BT).
- * All destructive 2E / 31 / 30 writes remain REPLAY_ONLY in ClipEngine / DdtEngine / ScenarioEngine.
+ * Manual READ_ONLY snapshots can opt into `allowPartial = true` so if some injector DIDs return
+ * NRC 0x31 on a live ECU, captured codes are still preserved as `INJECTOR_BACKUP_PARTIAL`.
+ * Pre-write backups strictly keep `allowPartial = false` and refuse writes if any of the 12
+ * injector DIDs are missing.
  */
 class BackupEngine(
     private val worker: ElmWorker,
@@ -44,11 +53,16 @@ class BackupEngine(
     /**
      * Captures a READ_ONLY SID309 injector + identification + adaptation snapshot (or F187/F190
      * for secondary modules). Safe to invoke in READ_ONLY mode on live transports.
+     *
+     * @param allowPartial When `true` (manual READ_ONLY backups), saves captured codes flagged
+     * `PARTIAL` with `missingDids` populated if some DIDs return NRC 0x31 / timeout. When `false`
+     * (mandatory pre-write backups), strictly refuses unless all 12 injector DIDs succeed.
      */
     suspend fun snapshotTarget(
         ecuName: String,
         target: ElmWorker.EcuTarget,
-        reason: String
+        reason: String,
+        allowPartial: Boolean = false
     ): BackupSnapshotEntity {
         val isSid309 = target.txHeader.equals("7E0", ignoreCase = true)
         val captured = linkedMapOf<String, String>()
@@ -56,7 +70,7 @@ class BackupEngine(
 
         if (isSid309) {
             // Read RenaultR2 Identification (2180 -> 6180...)
-            val identFrame = runCatching {
+            val identFrame = try {
                 worker.sendUds(
                     command = "2180",
                     target = target,
@@ -64,7 +78,11 @@ class BackupEngine(
                     priority = ElmWorker.Priority.HIGH,
                     verifiedForLive = true
                 )
-            }.getOrNull()
+            } catch (fatal: ElmTransportException) {
+                throw fatal
+            } catch (_: Exception) {
+                null
+            }
             if (identFrame != null && !identFrame.isNegativeResponse && identFrame.hex.startsWith("6180") && identFrame.hex.length > 4) {
                 captured["2180"] = identFrame.hex.substring(4)
             }
@@ -77,15 +95,22 @@ class BackupEngine(
         }
 
         for (did in didsToCapture) {
-            val frame = worker.sendUds(
-                command = "22$did",
-                target = target,
-                expectedPrefix = "62$did",
-                priority = ElmWorker.Priority.HIGH,
-                verifiedForLive = true
-            )
+            val frame = try {
+                worker.sendUds(
+                    command = "22$did",
+                    target = target,
+                    expectedPrefix = "62$did",
+                    priority = ElmWorker.Priority.HIGH,
+                    verifiedForLive = true
+                )
+            } catch (fatal: ElmTransportException) {
+                throw fatal
+            } catch (e: Exception) {
+                if (!allowPartial) throw e
+                null
+            }
             val prefix = "62$did"
-            if (!frame.isNegativeResponse && frame.hex.startsWith(prefix) && frame.hex.length > prefix.length) {
+            if (frame != null && !frame.isNegativeResponse && frame.hex.startsWith(prefix) && frame.hex.length > prefix.length) {
                 val dataHex = frame.hex.substring(prefix.length)
                 captured[did] = dataHex
                 when (did) {
@@ -105,17 +130,23 @@ class BackupEngine(
             }
         }
 
-        // Require all 12 confirmed SID309 injector DIDs (4 I2C + 4 CKS + 4 ICVA) to succeed
-        if (isSid309) {
-            val missingInjectors = INJECTOR_DIDS.filterNot { captured.containsKey(it) }
-            if (missingInjectors.isNotEmpty()) {
-                throw BackupRequiredException(
-                    "SID309 injector backup incomplete (missing DIDs: ${missingInjectors.joinToString()}). Write refused."
-                )
-            }
+        val missingInjectors = if (isSid309) {
+            INJECTOR_DIDS.filterNot { captured.containsKey(it) }
+        } else {
+            emptyList()
+        }
+
+        val isPartial = isSid309 && missingInjectors.isNotEmpty()
+
+        // Pre-write backups strictly require all 12 confirmed SID309 injector DIDs.
+        // Manual READ_ONLY backups with allowPartial=true preserve partial captures instead of discarding.
+        if (isSid309 && missingInjectors.isNotEmpty() && !allowPartial) {
+            throw BackupRequiredException(
+                "SID309 injector backup incomplete (missing DIDs: ${missingInjectors.joinToString()}). Write refused."
+            )
         } else if (captured.isEmpty()) {
             throw BackupRequiredException(
-                "Pre-write backup for $ecuName (${target.txHeader}) captured zero DIDs. Write refused."
+                "Backup for $ecuName (${target.txHeader}) captured zero DIDs."
             )
         }
 
@@ -124,18 +155,20 @@ class BackupEngine(
             ecuName = ecuName,
             txHeader = target.txHeader,
             rxFilter = target.rxFilter,
-            screenName = "SID309 Injector & Ident Snapshot",
+            screenName = if (isPartial) "SID309 Injector Snapshot (PARTIAL)" else "SID309 Injector & Ident Snapshot",
             reason = reason,
             timestampMs = now,
             didValues = captured,
-            injectorCodesAscii = injectorCodes
+            injectorCodesAscii = injectorCodes,
+            isPartial = isPartial,
+            missingDids = missingInjectors
         )
 
         val entity = BackupSnapshotEntity(
             timestampMs = now,
             ecuName = ecuName,
             ecuHeader = target.txHeader,
-            snapshotType = "INJECTOR_BACKUP",
+            snapshotType = if (isPartial) SNAPSHOT_TYPE_INJECTOR_PARTIAL else SNAPSHOT_TYPE_INJECTOR,
             screenName = payload.screenName,
             reason = reason,
             payloadJson = json.encodeToString(payload),
@@ -198,6 +231,12 @@ class BackupEngine(
             )
         }
 
+        val missingInjectors = if (isSid309) {
+            INJECTOR_DIDS.filterNot { captured.containsKey(it) }
+        } else {
+            emptyList()
+        }
+
         val now = System.currentTimeMillis()
         val payload = BackupPayload(
             ecuName = ecuName,
@@ -207,13 +246,15 @@ class BackupEngine(
             reason = reason,
             timestampMs = now,
             didValues = captured,
-            injectorCodesAscii = injectorCodes
+            injectorCodesAscii = injectorCodes,
+            isPartial = missingInjectors.isNotEmpty(),
+            missingDids = missingInjectors
         )
         val entity = BackupSnapshotEntity(
             timestampMs = now,
             ecuName = ecuName,
             ecuHeader = target.txHeader,
-            snapshotType = "DDT_ROLLBACK",
+            snapshotType = SNAPSHOT_TYPE_DDT_ROLLBACK,
             screenName = screenName,
             reason = reason,
             payloadJson = json.encodeToString(payload),
@@ -226,16 +267,64 @@ class BackupEngine(
     fun parsePayload(entity: BackupSnapshotEntity): BackupPayload =
         json.decodeFromString(entity.payloadJson)
 
-    private fun hexToAsciiSafe(hex: String): String {
-        val sb = StringBuilder()
-        for (i in 0 until hex.length - 1 step 2) {
-            val code = hex.substring(i, i + 2).toIntOrNull(16) ?: continue
-            if (code in 32..126) sb.append(code.toChar())
+    fun formatSnapshotJson(entity: BackupSnapshotEntity): String {
+        val payload = parsePayload(entity)
+        return json.encodeToString(payload)
+    }
+
+    fun formatSnapshotPlainText(entity: BackupSnapshotEntity): String {
+        val payload = parsePayload(entity)
+        val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+        val status = if (payload.isPartial || entity.snapshotType == SNAPSHOT_TYPE_INJECTOR_PARTIAL) {
+            "PARTIAL (missing: ${payload.missingDids.joinToString(", ").ifEmpty { "unknown" }})"
+        } else {
+            "COMPLETE"
         }
-        return sb.toString().ifEmpty { hex }
+
+        return buildString {
+            appendLine("=== NAVARA D23 / SID309 ECU BACKUP SNAPSHOT #${entity.id} ===")
+            appendLine("Timestamp  : ${fmt.format(Date(payload.timestampMs))}")
+            appendLine("ECU        : ${payload.ecuName} (CAN ${payload.txHeader} -> ${payload.rxFilter})")
+            appendLine("Type       : ${entity.snapshotType}")
+            appendLine("Status     : $status")
+            appendLine("Screen     : ${payload.screenName}")
+            appendLine("Reason     : ${payload.reason}")
+            appendLine("DIDs Saved : ${payload.didValues.size}")
+            appendLine()
+            appendLine("--- VEHICLE & ECU IDENTIFICATION ---")
+            appendLine("VIN (F190)         : ${decodeVinAscii(payload)}")
+            appendLine("Part Number (F187) : ${decodePartNumberAscii(payload)}")
+            appendLine("Ident (2180)       : ${decodeIdentSummary(payload)}")
+            appendLine()
+            appendLine("--- SID309 INJECTOR CALIBRATION CODES (CYL 1–4) ---")
+            for (cyl in 1..4) {
+                val i2cDid = INJECTOR_I2C_DATA_DIDS[cyl - 1]
+                val cksDid = INJECTOR_I2C_CKS_DIDS[cyl - 1]
+                val icvaDid = INJECTOR_ICVA_ASCII_DIDS[cyl - 1]
+                val i2cVal = payload.didValues[i2cDid] ?: "MISSING"
+                val cksVal = payload.didValues[cksDid] ?: "MISSING"
+                val icvaRaw = payload.didValues[icvaDid]
+                val icvaAscii = icvaRaw?.let { "${hexToAsciiSafe(it)} [$it]" } ?: "MISSING"
+                appendLine("Cyl $cyl | I2C($i2cDid)=$i2cVal | CKS($cksDid)=$cksVal | ICVA($icvaDid)=$icvaAscii")
+            }
+            if (payload.missingDids.isNotEmpty()) {
+                appendLine()
+                appendLine("WARNING: Missing injector DIDs (NRC 0x31 / timeout): ${payload.missingDids.joinToString(", ")}")
+            }
+            appendLine()
+            appendLine("--- RAW CAPTURED DID HEX VALUES ---")
+            payload.didValues.forEach { (did, rawHex) ->
+                val cmdLabel = if (did == "2180") "2180" else "22$did"
+                appendLine("$cmdLabel = $rawHex")
+            }
+        }
     }
 
     companion object {
+        const val SNAPSHOT_TYPE_INJECTOR = "INJECTOR_BACKUP"
+        const val SNAPSHOT_TYPE_INJECTOR_PARTIAL = "INJECTOR_BACKUP_PARTIAL"
+        const val SNAPSHOT_TYPE_DDT_ROLLBACK = "DDT_ROLLBACK"
+
         /**
          * Confirmed against SID309_87_700_88_820_V01 (d23_can_headers_and_alliance_ecus.txt §2):
          * 22FD0D..22FD10, 22FD1D/3C/3D/3E, 22FE61..22FE64, 2180, 22F187, 22F190 are verified
@@ -261,5 +350,33 @@ class BackupEngine(
             "FE61", "FE62", "FE63", "FE64",
             "2497", "24A5", "24FD", "24C2", "24FB", "211B", "2482", "2483", "2484", "2488"
         )
+
+        fun hexToAsciiSafe(hex: String): String {
+            val sb = StringBuilder()
+            for (i in 0 until hex.length - 1 step 2) {
+                val code = hex.substring(i, i + 2).toIntOrNull(16) ?: continue
+                if (code in 32..126) sb.append(code.toChar())
+            }
+            return sb.toString().ifEmpty { hex }
+        }
+
+        fun decodeVinAscii(payload: BackupPayload): String {
+            val raw = payload.didValues["F190"] ?: return "—"
+            // Standard VIN is 17 ASCII chars (34 hex chars); SID309 F190 appends 2-byte CRC
+            val vinHex = if (raw.length >= 34) raw.substring(0, 34) else raw
+            val decoded = hexToAsciiSafe(vinHex)
+            return if (raw.length > 34) "$decoded (CRC ${raw.substring(34)})" else decoded
+        }
+
+        fun decodePartNumberAscii(payload: BackupPayload): String {
+            val raw = payload.didValues["F187"] ?: return "—"
+            return hexToAsciiSafe(raw)
+        }
+
+        fun decodeIdentSummary(payload: BackupPayload): String {
+            val raw = payload.didValues["2180"] ?: return "—"
+            val ascii = hexToAsciiSafe(raw)
+            return if (ascii != raw && ascii.length >= 4) "$ascii [$raw]" else raw
+        }
     }
 }

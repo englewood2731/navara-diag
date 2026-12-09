@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SettingsEthernet
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.Icon
@@ -50,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.engines.TelemetrySample
 import com.example.transport.ConnectionState
+import com.example.transport.LastAdapterConfig
 import com.example.transport.RiskTier
 import com.example.transport.SafetyState
 import com.example.ui.theme.JetBrainsMonoFamily
@@ -60,13 +62,15 @@ import kotlin.math.sin
 
 /**
  * Persistent top motorsport status header: Adapter link pill, hard READ-ONLY / ARMED lock pill,
- * battery voltage & wire audit drawer trigger.
+ * battery voltage, one-tap reconnect chip when disconnected, & wire audit drawer trigger.
  */
 @Composable
 fun TopTelemetryStatusBar(
     connection: ConnectionState,
     safety: SafetyState,
     blockedCount: Int,
+    lastAdapter: LastAdapterConfig? = null,
+    onReconnectLastAdapter: () -> Unit = {},
     onOpenConnectionSheet: () -> Unit,
     onToggleLockClick: () -> Unit,
     onOpenWireDrawer: () -> Unit,
@@ -221,6 +225,41 @@ fun TopTelemetryStatusBar(
                             text = if (armed) "ARMED ${safety.remainingSec}s" else "READ-ONLY",
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                             color = if (armed) tc.criticalCrimson else tc.safeEmerald
+                        )
+                    }
+                }
+            }
+
+            if (!connection.connected && lastAdapter != null) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = tc.cyanTelemetryContainer,
+                    border = BorderStroke(1.dp, tc.cyanTelemetry),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onReconnectLastAdapter)
+                        .testTag("top_bar_reconnect_chip")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Reconnect last adapter",
+                            tint = tc.cyanTelemetry,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Reconnect ${lastAdapter.displayLabel} (${lastAdapter.type})",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = tc.cyanTelemetry,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }

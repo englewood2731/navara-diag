@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.PowerOff
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -58,6 +59,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.transport.BleDeviceInfo
 import com.example.transport.ConnectionState
+import com.example.transport.LastAdapterConfig
 import com.example.transport.PairedBtDeviceInfo
 import com.example.transport.SafetyState
 import com.example.transport.WireDirection
@@ -166,9 +168,11 @@ fun SafetyGateArmDialog(
 @Composable
 fun AdapterConnectionDialog(
     connection: ConnectionState,
+    lastAdapter: LastAdapterConfig?,
     bleDevices: List<BleDeviceInfo>,
     pairedBtDevices: List<PairedBtDeviceInfo>,
     isBleScanning: Boolean,
+    onReconnectLastAdapter: () -> Unit,
     onConnectReplay: () -> Unit,
     onConnectTcp: (String, Int) -> Unit,
     onRequestBleScan: () -> Unit,
@@ -180,8 +184,12 @@ fun AdapterConnectionDialog(
 ) {
     val tc = LocalTelemetryColors.current
     var selectedTab by remember { mutableIntStateOf(0) } // 0=Replay, 1=BLE+, 2=BT Classic, 3=TCP
-    var tcpHost by remember { mutableStateOf("192.168.50.10") }
-    var tcpPort by remember { mutableStateOf("35000") }
+    var tcpHost by remember(lastAdapter) {
+        mutableStateOf(if (lastAdapter?.type == "TCP") lastAdapter.addressOrHost else "192.168.50.10")
+    }
+    var tcpPort by remember(lastAdapter) {
+        mutableStateOf(if (lastAdapter?.type == "TCP") lastAdapter.port.toString() else "35000")
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -196,6 +204,47 @@ fun AdapterConnectionDialog(
                     style = MaterialTheme.typography.labelSmall,
                     color = tc.cyanTelemetry
                 )
+
+                if (lastAdapter != null) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = tc.cyanTelemetryContainer,
+                        border = BorderStroke(1.dp, tc.cyanTelemetry),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                onReconnectLastAdapter()
+                                onDismiss()
+                            }
+                            .testTag("dialog_reconnect_last_adapter")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = "Reconnect saved adapter",
+                                tint = tc.cyanTelemetry,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Reconnect ${lastAdapter.displayLabel}",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = tc.cyanTelemetry
+                                )
+                                Text(
+                                    text = "Last adapter (${lastAdapter.type}) • One-tap connect",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
 
                 Row(
                     modifier = Modifier
