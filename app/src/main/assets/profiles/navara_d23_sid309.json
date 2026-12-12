@@ -1,0 +1,834 @@
+{
+  "schemaVersion": 2,
+  "generatedAtUtc": "2026-12-12T08:43:20Z",
+  "vehicle": {
+    "name": "2017 Nissan Navara D23 (AU)",
+    "engineCode": "YS23 / Renault M9T 2.3L dCi",
+    "primaryEcu": "Continental SID309",
+    "chassisProjects": [
+      "x60A",
+      "x60B",
+      "u60"
+    ]
+  },
+  "provenance": {
+    "v5ecuZip": {
+      "file": "V5ecu.zip",
+      "sha256Prefix": "a925f3320353c2b6",
+      "ecuJson": "SID309_87_700_88_820_V01_20170210T140447.json"
+    },
+    "pyrendataZip": {
+      "file": "pyrendata_247_and_Lada_and_OldRenault.zip",
+      "sha256Prefix": "bca7f76d4ae3bfe2",
+      "primaryEcu": "11594 (INJ_NISSAN_U60_M9T / STD_B)",
+      "secondaryEcu": "11638 (INJ_NISSAN_U60_M9T_UDS / UDS)"
+    },
+    "sid309DtcReadCmds": {
+      "ddt2000": [
+        "1902AF"
+      ],
+      "clip11594": [
+        "19023B"
+      ]
+    }
+  },
+  "verifiedCanHeaders": {
+    "01": {
+      "tx": "740",
+      "rx": "760"
+    },
+    "06": {
+      "tx": "790",
+      "rx": "791"
+    },
+    "08": {
+      "tx": "758",
+      "rx": "778"
+    },
+    "09": {
+      "tx": "7E3",
+      "rx": "7EB"
+    },
+    "0E": {
+      "tx": "74E",
+      "rx": "76E"
+    },
+    "1B": {
+      "tx": "7A4",
+      "rx": "7AC"
+    },
+    "1E": {
+      "tx": "748",
+      "rx": "768"
+    },
+    "24": {
+      "tx": "75D",
+      "rx": "77D"
+    },
+    "26": {
+      "tx": "745",
+      "rx": "765"
+    },
+    "27": {
+      "tx": "74D",
+      "rx": "76D"
+    },
+    "29": {
+      "tx": "744",
+      "rx": "764"
+    },
+    "2B": {
+      "tx": "723",
+      "rx": "735"
+    },
+    "2C": {
+      "tx": "752",
+      "rx": "772"
+    },
+    "40": {
+      "tx": "707",
+      "rx": "727"
+    },
+    "51": {
+      "tx": "743",
+      "rx": "763"
+    },
+    "58": {
+      "tx": "747",
+      "rx": "767"
+    },
+    "61": {
+      "tx": "7B7",
+      "rx": "7BA"
+    },
+    "6E": {
+      "tx": "7E1",
+      "rx": "7E9"
+    },
+    "77": {
+      "tx": "7CA",
+      "rx": "7DA"
+    },
+    "78": {
+      "tx": "746",
+      "rx": "783"
+    },
+    "7A": {
+      "tx": "7E0",
+      "rx": "7E8"
+    },
+    "91": {
+      "tx": "7E5",
+      "rx": "7ED"
+    },
+    "D3": {
+      "tx": "7E6",
+      "rx": "7EE"
+    }
+  },
+  "modules": [
+    {
+      "addressHex": "7A",
+      "code": "SID309",
+      "name": "Engine ECM (M9T 2.3 dCi)",
+      "txHeader": "7E0",
+      "rxFilter": "7E8",
+      "ecuFamily": "SID309",
+      "dtcReadCmd": "1902AF",
+      "dtcReadFallbacks": [
+        "19023B",
+        "1902FF"
+      ],
+      "fittedOnTargetTrim": true,
+      "verifiedForLive": true
+    },
+    {
+      "addressHex": "1E",
+      "code": "4WD",
+      "name": "All-Mode 4x4 Transfer Case",
+      "txHeader": "748",
+      "rxFilter": "768",
+      "ecuFamily": "N_H60A_4WD",
+      "dtcReadCmd": "1902FF",
+      "dtcReadFallbacks": [
+        "1902AF"
+      ],
+      "fittedOnTargetTrim": true,
+      "verifiedForLive": true
+    },
+    {
+      "addressHex": "01",
+      "code": "ABS-VDC",
+      "name": "ABS / Vehicle Dynamic Control",
+      "txHeader": "740",
+      "rxFilter": "760",
+      "ecuFamily": "N_H60A_ABS-VDC",
+      "dtcReadCmd": "1902FF",
+      "dtcReadFallbacks": [
+        "1902AF"
+      ],
+      "fittedOnTargetTrim": true,
+      "verifiedForLive": true
+    },
+    {
+      "addressHex": "1B",
+      "code": "DIFF_LOCK",
+      "name": "Rear Differential Lock",
+      "txHeader": "7A4",
+      "rxFilter": "7AC",
+      "ecuFamily": "N_H60A_DIFF_LOCK",
+      "dtcReadCmd": "1902FF",
+      "dtcReadFallbacks": [
+        "1902AF"
+      ],
+      "fittedOnTargetTrim": true,
+      "verifiedForLive": true
+    },
+    {
+      "addressHex": "26",
+      "code": "BCM",
+      "name": "Body Control Module",
+      "txHeader": "745",
+      "rxFilter": "765",
+      "ecuFamily": "N_H60B_BCM",
+      "dtcReadCmd": "1902FF",
+      "dtcReadFallbacks": [
+        "1902AF"
+      ],
+      "fittedOnTargetTrim": true,
+      "verifiedForLive": true
+    },
+    {
+      "addressHex": "27",
+      "code": "USM",
+      "name": "Underhood Switching Module",
+      "txHeader": "74D",
+      "rxFilter": "76D",
+      "ecuFamily": "N_H60B_USM",
+      "dtcReadCmd": "1902AF",
+      "dtcReadFallbacks": [
+        "1902FF"
+      ],
+      "fittedOnTargetTrim": true,
+      "verifiedForLive": true
+    },
+    {
+      "addressHex": "29",
+      "code": "HVAC",
+      "name": "Climate Control",
+      "txHeader": "744",
+      "rxFilter": "764",
+      "ecuFamily": "N_H60B_HVAC",
+      "dtcReadCmd": "1902AF",
+      "dtcReadFallbacks": [
+        "1902FF"
+      ],
+      "fittedOnTargetTrim": true,
+      "verifiedForLive": true
+    },
+    {
+      "addressHex": "2C",
+      "code": "AB-SRS",
+      "name": "Airbag / SRS Restraints",
+      "txHeader": "752",
+      "rxFilter": "772",
+      "ecuFamily": "N_H60B_AB-SRS",
+      "dtcReadCmd": "19020F",
+      "dtcReadFallbacks": [
+        "1902FF"
+      ],
+      "fittedOnTargetTrim": true,
+      "verifiedForLive": true
+    },
+    {
+      "addressHex": "51",
+      "code": "METER",
+      "name": "Instrument Cluster",
+      "txHeader": "743",
+      "rxFilter": "763",
+      "ecuFamily": "N_H60A_METER",
+      "dtcReadCmd": "1902AF",
+      "dtcReadFallbacks": [
+        "1902FF"
+      ],
+      "fittedOnTargetTrim": true,
+      "verifiedForLive": true
+    },
+    {
+      "addressHex": "6E",
+      "code": "TCM",
+      "name": "Automatic Transmission",
+      "txHeader": "7E1",
+      "rxFilter": "7E9",
+      "ecuFamily": "N_H60B_TCM",
+      "dtcReadCmd": "19020F",
+      "dtcReadFallbacks": [
+        "1902FF"
+      ],
+      "fittedOnTargetTrim": true,
+      "verifiedForLive": true
+    },
+    {
+      "addressHex": "0E",
+      "code": "SONAR",
+      "name": "Parking Sonar",
+      "txHeader": "74E",
+      "rxFilter": "76E",
+      "ecuFamily": "N_H60A_SONAR",
+      "dtcReadCmd": "1902FF",
+      "dtcReadFallbacks": [
+        "1902AF"
+      ],
+      "fittedOnTargetTrim": false,
+      "verifiedForLive": true
+    },
+    {
+      "addressHex": "08",
+      "code": "TPMS",
+      "name": "Tyre Pressure Monitoring",
+      "txHeader": "758",
+      "rxFilter": "778",
+      "ecuFamily": "N_H60B_TPMS",
+      "dtcReadCmd": "1902FF",
+      "dtcReadFallbacks": [
+        "1902AF"
+      ],
+      "fittedOnTargetTrim": false,
+      "verifiedForLive": true
+    },
+    {
+      "addressHex": "2B",
+      "code": "RADAR",
+      "name": "Laser Radar (ACC)",
+      "txHeader": "723",
+      "rxFilter": "735",
+      "ecuFamily": "N_H60A_RADAR",
+      "dtcReadCmd": "19020F",
+      "dtcReadFallbacks": [
+        "1902FF"
+      ],
+      "fittedOnTargetTrim": false,
+      "verifiedForLive": true
+    },
+    {
+      "addressHex": "58",
+      "code": "NAV",
+      "name": "Navigation / UCC / ITM",
+      "txHeader": "747",
+      "rxFilter": "767",
+      "ecuFamily": "N_H60A_NAV",
+      "dtcReadCmd": "1902FF",
+      "dtcReadFallbacks": [
+        "1902AF"
+      ],
+      "fittedOnTargetTrim": false,
+      "verifiedForLive": true
+    },
+    {
+      "addressHex": "61",
+      "code": "AVM",
+      "name": "Around View Monitoring",
+      "txHeader": "7B7",
+      "rxFilter": "7BA",
+      "ecuFamily": "N_H60A_AVM",
+      "dtcReadCmd": "1902FF",
+      "dtcReadFallbacks": [
+        "1902AF"
+      ],
+      "fittedOnTargetTrim": false,
+      "verifiedForLive": true
+    },
+    {
+      "addressHex": "77",
+      "code": "TCU_AIVC",
+      "name": "Data Communication Module",
+      "txHeader": "7CA",
+      "rxFilter": "7DA",
+      "ecuFamily": "TCU_AIVC",
+      "dtcReadCmd": "1902FF",
+      "dtcReadFallbacks": [
+        "1902AF"
+      ],
+      "fittedOnTargetTrim": false,
+      "verifiedForLive": true
+    },
+    {
+      "addressHex": "D3",
+      "code": "DCU17PC42",
+      "name": "Urea Dosing Control Module",
+      "txHeader": "7E6",
+      "rxFilter": "7EE",
+      "ecuFamily": "DCU17PC42",
+      "dtcReadCmd": "1902FF",
+      "dtcReadFallbacks": [
+        "1902AF"
+      ],
+      "fittedOnTargetTrim": false,
+      "verifiedForLive": true
+    }
+  ],
+  "sid309Telemetry": {
+    "confirmedActiveDpDid": "222542",
+    "dpProbeOrder": [
+      "222542",
+      "222443",
+      "222541"
+    ],
+    "unsupportedDidsObservedLive": [
+      "223439"
+    ],
+    "regenCompleteBurnThresholdPct": 75.0,
+    "regenStartReasons": {
+      "0": "None",
+      "1": "High Soot",
+      "2": "Regen Restart",
+      "3": "Speed Req",
+      "4": "DeSOx Need"
+    },
+    "regenStopReasons": {
+      "0": "None",
+      "2": "Complete (Normal)",
+      "5": "Interrupted (Aborted)"
+    }
+  },
+  "sid309InjectorBackup": {
+    "clipFormulaSource": "SG0111594.p Identification\\I009..I012 (CKS + I2C + ICVA)",
+    "cylinders": [
+      {
+        "cylinder": 1,
+        "clipIdent": "ID009",
+        "cksDid": "FD1D",
+        "i2cDid": "FD0D",
+        "icvaDid": "FE61"
+      },
+      {
+        "cylinder": 2,
+        "clipIdent": "ID010",
+        "cksDid": "FD3C",
+        "i2cDid": "FD0E",
+        "icvaDid": "FE62"
+      },
+      {
+        "cylinder": 3,
+        "clipIdent": "ID011",
+        "cksDid": "FD3D",
+        "i2cDid": "FD0F",
+        "icvaDid": "FE63"
+      },
+      {
+        "cylinder": 4,
+        "clipIdent": "ID012",
+        "cksDid": "FD3E",
+        "i2cDid": "FD10",
+        "icvaDid": "FE64"
+      }
+    ]
+  },
+  "clip11594ReferenceCommands": {
+    "RZ001": {
+      "codeMR": "RZ001",
+      "name": "R001",
+      "label": "FAULT MEMORY",
+      "services": [
+        "14FFFFFF",
+        "14FFFFFF"
+      ]
+    },
+    "RZ003": {
+      "codeMR": "RZ003",
+      "name": "R003",
+      "label": "ENGINE ADAPTIVES",
+      "services": [
+        "2E216401"
+      ]
+    },
+    "RZ012": {
+      "codeMR": "RZ012",
+      "name": "R012",
+      "label": "EGR VALVE PROGRAMMING",
+      "services": [
+        "2E242A0214",
+        "2E24290214",
+        "2E247900"
+      ]
+    },
+    "RZ044": {
+      "codeMR": "RZ044",
+      "name": "R044",
+      "label": "AIR DAMPER VALVE PROGRAMMING",
+      "services": [
+        "2E242506CF",
+        "2E242606CF",
+        "2E247700",
+        "2E24270198",
+        "2E24280198",
+        "2E247800"
+      ]
+    },
+    "RZ069": {
+      "codeMR": "RZ069",
+      "name": "R069",
+      "label": "FUEL PUMP PROGRAMMING",
+      "services": [
+        "2E288501"
+      ]
+    },
+    "RZ072": {
+      "codeMR": "RZ072",
+      "name": "R072",
+      "label": "AIR FLOWMETER PROGRAMMING",
+      "services": [
+        "2E28B301"
+      ]
+    },
+    "RZ073": {
+      "codeMR": "RZ073",
+      "name": "R073",
+      "label": "PARTICLE FILTER PRESSURE DIFF. SENSOR",
+      "services": [
+        "2E24FB7FFF"
+      ]
+    },
+    "RZ077": {
+      "codeMR": "RZ077",
+      "name": "R077",
+      "label": "INJECTION PUMP ADAPTATIVES",
+      "services": [
+        "2EFEFF0006",
+        "2E216401"
+      ]
+    },
+    "VP040": {
+      "codeMR": "VP040",
+      "name": "V040",
+      "label": "PARTICLE FILTER REGENERATION",
+      "services": [
+        "310D00"
+      ]
+    },
+    "VP298": {
+      "codeMR": "VP298",
+      "name": "V298",
+      "label": "PARAMETRAGE PRIVE 243",
+      "services": [
+        "320D00"
+      ]
+    }
+  },
+  "dtcDescriptions": {
+    "01:C1035": "Steering Angle Sensor Signal Plausibility",
+    "1B:P18CD": "INCOMP SELF SHUT (Rear Differential Lock Self-Shut Incomplete)",
+    "1E:P181B": "INCOMP SELF SHUT (Transfer Case Motor Self-Shut Incomplete)",
+    "26:B1560": "BCM Battery Saver / Cabin Lighting Circuit Open",
+    "7A:B1900": "DF1544: STABILISED VOLTAGE REGULATOR",
+    "7A:B1901": "DF1545: STABILISED VOLTAGE REGULATOR",
+    "7A:B1902": "DF1546: STABILISED VOLTAGE REGULATOR",
+    "7A:B1903": "DF1547: STABILISED VOLTAGE REGULATOR",
+    "7A:B1904": "DF1548: STABILISED VOLTAGE REGULATOR",
+    "7A:P0001": "DF644: FUEL FLOW REGULATOR CIRCUIT",
+    "7A:P0002": "DF771: FLOW CONTROL ADAPTIVE",
+    "7A:P0016": "DF195: INLET CAMSHAFT SENSOR/ENGINE SPEED CONSISTENCY",
+    "7A:P0033": "DF1205: BYPASS SOLENOID VALVE CONTROL VALVE",
+    "7A:P0045": "DF054: TURBOCHARGING SOLENOID VALVE CONTROL CIRCUIT",
+    "7A:P004A": "DF1424: HIGH PRESSURE COMPRESSOR BYPASS SOL VALVE",
+    "7A:P0071": "DF1438: EXTERNAL TEMPERATURE SENSOR",
+    "7A:P0087": "DF885: RAIL PRESSURE",
+    "7A:P0089": "DF053: RAIL PRESSURE REGULATION FUNCTION",
+    "7A:P0095": "DF1391: INLET MANIFOLD TEMPERATURE SENSOR CIRCUIT",
+    "7A:P0100": "DF056: AIR FLOW SENSOR CIRCUIT",
+    "7A:P0101": "DF301: INLET AIR CIRCUIT",
+    "7A:P0105": "DF089: INLET MANIFOLD PRESSURE SENSOR CIRCUIT",
+    "7A:P0106": "DF1058: INLET PRESSURE CONSISTENCY",
+    "7A:P0110": "DF002: AIR TEMPERATURE SENSOR CIRCUIT",
+    "7A:P0115": "DF001: WATER TEMPERATURE SENSOR CIRCUIT",
+    "7A:P0120": "DF646: INLET AIR FLAP POSITION SENSOR",
+    "7A:P012B": "DF1089: TURBOCHARGING PRESSURE COHERENCE",
+    "7A:P0130": "DF967: PROPORTIONAL RICHNESS SENSOR CIRCUIT",
+    "7A:P0135": "DF1168: PROPORTIONAL RICHNESS SENSOR HEATING CIRCUIT",
+    "7A:P0141": "DF083: DOWNSTREAM OXYGEN SENSOR HEATING CIRCUIT",
+    "7A:P0180": "DF098: FUEL TEMPERATURE SENSOR CIRCUIT",
+    "7A:P018C": "DF424: FUEL PRESSURE SENSOR",
+    "7A:P0190": "DF007: RAIL PRESSURE SENSOR CIRCUIT",
+    "7A:P0200": "DF052: INJECTOR CONTROL CIRCUIT",
+    "7A:P0201": "DF026: CYLINDER 1 INJECTOR CONTROL CIRCUIT",
+    "7A:P0202": "DF027: CYLINDER 2 INJECTOR CONTROL CIRCUIT",
+    "7A:P0203": "DF028: CYLINDER 3 INJECTOR CONTROL CIRCUIT",
+    "7A:P0204": "DF029: CYLINDER 4 INJECTOR CONTROL CIRCUIT",
+    "7A:P0217": "DF721: ENGINE OVERHEATING",
+    "7A:P0219": "DF279: ENGINE OVERSPEED",
+    "7A:P0225": "DF974: PEDAL POTENTIOMETER CIRCUIT TRACK 1",
+    "7A:P0226": "DF887: ACCELERATOR PEDAL POSITION",
+    "7A:P023A": "DF1166: TURBO WATER PUMP REGULATION",
+    "7A:P025A": "DF085: FUEL PUMP RELAY CONTROL CIRCUIT",
+    "7A:P025B": "DF514: FUEL PUMP RELAY CIRCUIT",
+    "7A:P0263": "DF653: FUEL INJECTION CALIBRATION FOR CYLINDER No. 1",
+    "7A:P0266": "DF654: FUEL INJECTION CALIBRATION FOR CYLINDER No. 2",
+    "7A:P0269": "DF655: FUEL INJECTION CALIBRATION FOR CYLINDER No. 3",
+    "7A:P0272": "DF656: FUEL INJECTION CALIBRATION FOR CYLINDER No. 4",
+    "7A:P0335": "DF120: ENGINE SPEED SENSOR SIGNAL",
+    "7A:P0340": "DF319: INLET CAMSHAFT SENSOR CIRCUIT",
+    "7A:P0380": "DF025: PREHEATING UNIT DIAGNOSTIC CONNECTION",
+    "7A:P03DB": "DF1594: CYLINDER PRESSURE SENSOR",
+    "7A:P0400": "DF1449: HIGH PRESSURE EXHAUST GAS RECIRCULATION FLOW",
+    "7A:P0402": "DF619: EGR VALVE JAMMED OPEN",
+    "7A:P0403": "DF1237: EGR VALVE COMMAND CIRCUIT",
+    "7A:P0409": "DF209: EGR VALVE POSITION SENSOR CIRCUIT",
+    "7A:P040A": "DF1433: HIGH PRESSURE EGR TEMPERATURE SENSOR",
+    "7A:P0420": "DF394: CATALYTIC CONVERTER FUNCTIONAL FAULT",
+    "7A:P0470": "DF651: TURBINE UPSTREAM PRESSURE SENSOR CIRCUIT",
+    "7A:P0471": "DF998: PRESSURE UPSTREAM OF TURBINE",
+    "7A:P0480": "DF018: LOW SPEED FAN CONTROL CIRCUIT",
+    "7A:P0487": "DF272: EGR VALVE COMMAND CIRCUIT",
+    "7A:P0488": "DF647: EXHAUST GAS RECIRCULATION VALVE POSITION CONTROL",
+    "7A:P049B": "DF202: EGR VALVE",
+    "7A:P0504": "DF1015: BRAKE SWITCH SIGNAL CONSISTENCY",
+    "7A:P0521": "DF1422: OIL PRESSURE SENSOR",
+    "7A:P0525": "DF1013: CRUISE CONTROL DATA MONITORING",
+    "7A:P0530": "DF1068: REFRIGERANT PRESSURE SENSOR VOLTAGE",
+    "7A:P0544": "DF652: TURBINE UPSTREAM TEMPERATURE SENSOR CIRCUIT",
+    "7A:P0560": "DF047: COMPUTER SUPPLY VOLTAGE",
+    "7A:P0564": "DF051: CRUISE CONTROL/SPEED LIMITER FUNCTION",
+    "7A:P0571": "DF050: BRAKE SWITCH CIRCUIT",
+    "7A:P0574": "DF1014: VEHICLE SPEED CONSISTENCY",
+    "7A:P0575": "DF987: CRUISE CONTROL/SPEED LIMITER BUTTONS",
+    "7A:P0606": "DF038: COMPUTER",
+    "7A:P060A": "DF648: COMPUTER",
+    "7A:P060B": "DF374: COMPUTER",
+    "7A:P061A": "DF1017: COMPUTER",
+    "7A:P061B": "DF1400: COMPUTER",
+    "7A:P0627": "DF207: LOW PRESSURE PUMP RELAY CIRCUIT",
+    "7A:P062B": "DF1018: COMPUTER",
+    "7A:P062C": "DF1401: COMPUTER",
+    "7A:P0638": "DF645: INLET AIR FLAP POSITION CONTROL",
+    "7A:P0641": "DF011: SENSOR SUPPLY N° 1 VOLTAGE",
+    "7A:P0645": "DF489: AIR CONDITIONING COMPRESSOR CONTROL",
+    "7A:P0651": "DF012: SENS. SUPPLY N° 2 VOLTAGE",
+    "7A:P0657": "DF015: MAIN RELAY CONTROL CIRCUIT",
+    "7A:P0697": "DF013: SENSOR SUPPLY No. 3 VOLTAGE",
+    "7A:P0701": "DF1035: COMPUTER",
+    "7A:P0703": "DF178: BRAKE PEDAL CONTACT CIRCUIT",
+    "7A:P0830": "DF608: CLUTCH PEDAL SWITCH",
+    "7A:P0833": "DF1016: CLUTCH SWITCH SIGNAL CONSISTENCY",
+    "7A:P0834": "DF221: CLUTCH SWITCH INFORMATION",
+    "7A:P1021": "DF1595: ADBLUE DOSING MODULE REMAINING DISTANCE RANGE",
+    "7A:P1022": "DF1593: COMMUNICATION WITH ADBLUE DOSING MODULE COMPUTER",
+    "7A:P1130": "DF1167: PROPORTIONAL RICHNESS SENSOR CIRCUIT",
+    "7A:P1131": "DF970: PROPORTIONAL RICHNESS SENSOR HEATING CIRCUIT",
+    "7A:P1135": "DF964: DOWNSTREAM OXYGEN SENSOR",
+    "7A:P1136": "DF1444: DOWNSTREAM OXYGEN SENSOR",
+    "7A:P114B": "DF1439: DOWNSTREAM OXYGEN SENSOR",
+    "7A:P114C": "DF1440: DOWNSTREAM OXYGEN SENSOR",
+    "7A:P114D": "DF963: DOWNSTREAM OXYGEN SENSOR",
+    "7A:P114E": "DF965: DOWNSTREAM OXYGEN SENSOR",
+    "7A:P1453": "DF1003: DIFF. PRESSURE SENSOR CIRCUIT, PARTICLE FILTER",
+    "7A:P1489": "DF1377: LOW PRESSURE EGR VALVE TEMPERATURE SENSOR",
+    "7A:P148A": "DF1406: HIGH PRESSURE EGR VALVE FUNCTION",
+    "7A:P148E": "DF1407: TURBOCHARGER FUNCTION",
+    "7A:P1499": "DF1451: AIR CHARGE COOLER",
+    "7A:P149B": "DF1337: EVAPORATION SYSTEM PRESSURE SENSOR",
+    "7A:P1512": "DF1435: STARTER MOTOR",
+    "7A:P1516": "DF1434: HIGH PRESSURE PUMP",
+    "7A:P1518": "DF225: STABILISED VOLTAGE REGULATOR",
+    "7A:P1525": "DF1012: CONSISTENT MULTIPLEX SIGNALS FOR CC/SL",
+    "7A:P1544": "DF310: TEMP. SENSOR UPSTREAM OF PARTICLE FILTER",
+    "7A:P1546": "DF321: TEMP. UPSTREAM OF PARTICLE FILTER",
+    "7A:P1589": "DF1437: NEUTRAL SWITCH CIRCUIT",
+    "7A:P158A": "DF1681: END OF CLUTCH SWITCH TRAVEL CIRCUIT",
+    "7A:P160C": "DF567: COMPUTER",
+    "7A:P1620": "DF980: PROPORTIONAL RICHNESS SENSOR FUNCTION",
+    "7A:P1625": "DF1443: DOWNSTREAM OXYGEN SENSOR",
+    "7A:P1641": "DF032: THERMOPLUNGER 1 RELAY CONTROL CIRCUIT",
+    "7A:P1642": "DF033: THERMOPLUNGER 2 RELAY CONTROL CIRCUIT",
+    "7A:P1643": "DF034: THERMOPLUNGER 3 RELAY CONTROL CIRCUIT",
+    "7A:P2000": "DF1095: NOX TRAP",
+    "7A:P2002": "DF297: PARTICLE FILTER",
+    "7A:P2031": "DF1334: CAT. CONV. UPSTREAM TEMPERATURE SENSOR CIRCUIT",
+    "7A:P2080": "DF778: TURBINE DOWNSTREAM TEMPERATURE REGULATION",
+    "7A:P2100": "DF641: INLET AIR FLAP CIRCUIT",
+    "7A:P2119": "DF323: AIR INLET FLAP",
+    "7A:P2120": "DF975: PEDAL POTENTIOMETER CIRCUIT TRACK 2",
+    "7A:P2226": "DF200: ATMOSPHERIC PRESSURE SENSOR",
+    "7A:P2243": "DF1169: PROPORTIONAL RICHNESS SENSOR CIRCUIT",
+    "7A:P2244": "DF1170: PROPORTIONAL RICHNESS SENSOR CIRCUIT",
+    "7A:P2263": "DF569: BOOST PRESSURE CIRCUIT",
+    "7A:P2264": "DF293: WATER IN DIESEL DETECTOR",
+    "7A:P2452": "DF315: PARTICLE FILTER PRESSURE DIFF. SENSOR",
+    "7A:P2457": "DF325: EXHAUST GAS RECIRCULATION FUNCTION",
+    "7A:P2458": "DF1692: PARTICLE FILTER REGENERATION MODE",
+    "7A:P245A": "DF304: EGR BYPASS CIRCUIT",
+    "7A:P24A7": "DF1359: FIRST EGR WATER PUMP CONTROL CIRCUIT",
+    "7A:P24A8": "DF1360: SECOND EGR WATER PUMP CONTROL CIRCUIT",
+    "7A:P2504": "DF046: BATTERY VOLTAGE 12 V",
+    "7A:P2527": "DF152: VACUUM SENSOR CIRCUIT",
+    "7A:P253F": "DF1020: ENGINE OIL DILUTION",
+    "7A:P2626": "DF1263: PROPORTIONAL RICHNESS SENSOR CIRCUIT",
+    "7A:P2681": "DF1408: COOLANT CIRCUIT SWITCHING SOLENOID VALVE",
+    "7A:P2A06": "DF1264: PROPORTIONAL RICHNESS SENSOR CIRCUIT",
+    "7A:U0019": "DF1413: BUS LIN OFF",
+    "7A:U0101": "DF101: MULTIPLEXED TRACTION CONTROL CONNECTION",
+    "7A:U0111": "DF1415: NO COMMUNICATION WITH ALTERNATOR",
+    "7A:U0121": "DF101: MULTIPLEXED TRACTION CONTROL CONNECTION",
+    "7A:U0298": "DF1553: INJECTION INTERFACE",
+    "7A:U0299": "DF1523: MULTIPLEXED NETWORK",
+    "7A:U0315": "DF1187: VEHICLE SPEED MULTIPLEXED INFORMATION",
+    "7A:U0402": "DF1235: AUTOMATIC TRANSMISSION",
+    "7A:U0415": "DF1063: MULTIPLEXED TRACTION CONTROL CONNECTION",
+    "B1560": "BCM Battery Saver / Cabin Lighting Circuit Open",
+    "B1900": "DF1544: STABILISED VOLTAGE REGULATOR",
+    "B1901": "DF1545: STABILISED VOLTAGE REGULATOR",
+    "B1902": "DF1546: STABILISED VOLTAGE REGULATOR",
+    "B1903": "DF1547: STABILISED VOLTAGE REGULATOR",
+    "B1904": "DF1548: STABILISED VOLTAGE REGULATOR",
+    "C1035": "Steering Angle Sensor Signal Plausibility",
+    "P0001": "DF644: FUEL FLOW REGULATOR CIRCUIT",
+    "P0002": "DF771: FLOW CONTROL ADAPTIVE",
+    "P0016": "DF195: INLET CAMSHAFT SENSOR/ENGINE SPEED CONSISTENCY",
+    "P0033": "DF1205: BYPASS SOLENOID VALVE CONTROL VALVE",
+    "P0045": "DF054: TURBOCHARGING SOLENOID VALVE CONTROL CIRCUIT",
+    "P004A": "DF1424: HIGH PRESSURE COMPRESSOR BYPASS SOL VALVE",
+    "P0071": "DF1438: EXTERNAL TEMPERATURE SENSOR",
+    "P0087": "DF885: RAIL PRESSURE",
+    "P0089": "DF053: RAIL PRESSURE REGULATION FUNCTION",
+    "P0095": "DF1391: INLET MANIFOLD TEMPERATURE SENSOR CIRCUIT",
+    "P0100": "DF056: AIR FLOW SENSOR CIRCUIT",
+    "P0101": "DF301: INLET AIR CIRCUIT",
+    "P0105": "DF089: INLET MANIFOLD PRESSURE SENSOR CIRCUIT",
+    "P0106": "DF1058: INLET PRESSURE CONSISTENCY",
+    "P0110": "DF002: AIR TEMPERATURE SENSOR CIRCUIT",
+    "P0115": "DF001: WATER TEMPERATURE SENSOR CIRCUIT",
+    "P0120": "DF646: INLET AIR FLAP POSITION SENSOR",
+    "P012B": "DF1089: TURBOCHARGING PRESSURE COHERENCE",
+    "P0130": "DF967: PROPORTIONAL RICHNESS SENSOR CIRCUIT",
+    "P0135": "DF1168: PROPORTIONAL RICHNESS SENSOR HEATING CIRCUIT",
+    "P0141": "DF083: DOWNSTREAM OXYGEN SENSOR HEATING CIRCUIT",
+    "P0180": "DF098: FUEL TEMPERATURE SENSOR CIRCUIT",
+    "P018C": "DF424: FUEL PRESSURE SENSOR",
+    "P0190": "DF007: RAIL PRESSURE SENSOR CIRCUIT",
+    "P0200": "DF052: INJECTOR CONTROL CIRCUIT",
+    "P0201": "DF026: CYLINDER 1 INJECTOR CONTROL CIRCUIT",
+    "P0202": "DF027: CYLINDER 2 INJECTOR CONTROL CIRCUIT",
+    "P0203": "DF028: CYLINDER 3 INJECTOR CONTROL CIRCUIT",
+    "P0204": "DF029: CYLINDER 4 INJECTOR CONTROL CIRCUIT",
+    "P0217": "DF721: ENGINE OVERHEATING",
+    "P0219": "DF279: ENGINE OVERSPEED",
+    "P0225": "DF974: PEDAL POTENTIOMETER CIRCUIT TRACK 1",
+    "P0226": "DF887: ACCELERATOR PEDAL POSITION",
+    "P023A": "DF1166: TURBO WATER PUMP REGULATION",
+    "P025A": "DF085: FUEL PUMP RELAY CONTROL CIRCUIT",
+    "P025B": "DF514: FUEL PUMP RELAY CIRCUIT",
+    "P0263": "DF653: FUEL INJECTION CALIBRATION FOR CYLINDER No. 1",
+    "P0266": "DF654: FUEL INJECTION CALIBRATION FOR CYLINDER No. 2",
+    "P0269": "DF655: FUEL INJECTION CALIBRATION FOR CYLINDER No. 3",
+    "P0272": "DF656: FUEL INJECTION CALIBRATION FOR CYLINDER No. 4",
+    "P0335": "DF120: ENGINE SPEED SENSOR SIGNAL",
+    "P0340": "DF319: INLET CAMSHAFT SENSOR CIRCUIT",
+    "P0380": "DF025: PREHEATING UNIT DIAGNOSTIC CONNECTION",
+    "P03DB": "DF1594: CYLINDER PRESSURE SENSOR",
+    "P0400": "DF1449: HIGH PRESSURE EXHAUST GAS RECIRCULATION FLOW",
+    "P0402": "DF619: EGR VALVE JAMMED OPEN",
+    "P0403": "DF1237: EGR VALVE COMMAND CIRCUIT",
+    "P0409": "DF209: EGR VALVE POSITION SENSOR CIRCUIT",
+    "P040A": "DF1433: HIGH PRESSURE EGR TEMPERATURE SENSOR",
+    "P0420": "DF394: CATALYTIC CONVERTER FUNCTIONAL FAULT",
+    "P0470": "DF651: TURBINE UPSTREAM PRESSURE SENSOR CIRCUIT",
+    "P0471": "DF998: PRESSURE UPSTREAM OF TURBINE",
+    "P0480": "DF018: LOW SPEED FAN CONTROL CIRCUIT",
+    "P0487": "DF272: EGR VALVE COMMAND CIRCUIT",
+    "P0488": "DF647: EXHAUST GAS RECIRCULATION VALVE POSITION CONTROL",
+    "P049B": "DF202: EGR VALVE",
+    "P0504": "DF1015: BRAKE SWITCH SIGNAL CONSISTENCY",
+    "P0521": "DF1422: OIL PRESSURE SENSOR",
+    "P0525": "DF1013: CRUISE CONTROL DATA MONITORING",
+    "P0530": "DF1068: REFRIGERANT PRESSURE SENSOR VOLTAGE",
+    "P0544": "DF652: TURBINE UPSTREAM TEMPERATURE SENSOR CIRCUIT",
+    "P0560": "DF047: COMPUTER SUPPLY VOLTAGE",
+    "P0564": "DF051: CRUISE CONTROL/SPEED LIMITER FUNCTION",
+    "P0571": "DF050: BRAKE SWITCH CIRCUIT",
+    "P0574": "DF1014: VEHICLE SPEED CONSISTENCY",
+    "P0575": "DF987: CRUISE CONTROL/SPEED LIMITER BUTTONS",
+    "P0606": "DF038: COMPUTER",
+    "P060A": "DF648: COMPUTER",
+    "P060B": "DF374: COMPUTER",
+    "P061A": "DF1017: COMPUTER",
+    "P061B": "DF1400: COMPUTER",
+    "P0627": "DF207: LOW PRESSURE PUMP RELAY CIRCUIT",
+    "P062B": "DF1018: COMPUTER",
+    "P062C": "DF1401: COMPUTER",
+    "P0638": "DF645: INLET AIR FLAP POSITION CONTROL",
+    "P0641": "DF011: SENSOR SUPPLY N° 1 VOLTAGE",
+    "P0645": "DF489: AIR CONDITIONING COMPRESSOR CONTROL",
+    "P0651": "DF012: SENS. SUPPLY N° 2 VOLTAGE",
+    "P0657": "DF015: MAIN RELAY CONTROL CIRCUIT",
+    "P0697": "DF013: SENSOR SUPPLY No. 3 VOLTAGE",
+    "P0701": "DF1035: COMPUTER",
+    "P0703": "DF178: BRAKE PEDAL CONTACT CIRCUIT",
+    "P0830": "DF608: CLUTCH PEDAL SWITCH",
+    "P0833": "DF1016: CLUTCH SWITCH SIGNAL CONSISTENCY",
+    "P0834": "DF221: CLUTCH SWITCH INFORMATION",
+    "P1021": "DF1595: ADBLUE DOSING MODULE REMAINING DISTANCE RANGE",
+    "P1022": "DF1593: COMMUNICATION WITH ADBLUE DOSING MODULE COMPUTER",
+    "P1130": "DF1167: PROPORTIONAL RICHNESS SENSOR CIRCUIT",
+    "P1131": "DF970: PROPORTIONAL RICHNESS SENSOR HEATING CIRCUIT",
+    "P1135": "DF964: DOWNSTREAM OXYGEN SENSOR",
+    "P1136": "DF1444: DOWNSTREAM OXYGEN SENSOR",
+    "P114B": "DF1439: DOWNSTREAM OXYGEN SENSOR",
+    "P114C": "DF1440: DOWNSTREAM OXYGEN SENSOR",
+    "P114D": "DF963: DOWNSTREAM OXYGEN SENSOR",
+    "P114E": "DF965: DOWNSTREAM OXYGEN SENSOR",
+    "P1453": "DF1003: DIFF. PRESSURE SENSOR CIRCUIT, PARTICLE FILTER",
+    "P1489": "DF1377: LOW PRESSURE EGR VALVE TEMPERATURE SENSOR",
+    "P148A": "DF1406: HIGH PRESSURE EGR VALVE FUNCTION",
+    "P148E": "DF1407: TURBOCHARGER FUNCTION",
+    "P1499": "DF1451: AIR CHARGE COOLER",
+    "P149B": "DF1337: EVAPORATION SYSTEM PRESSURE SENSOR",
+    "P1512": "DF1435: STARTER MOTOR",
+    "P1516": "DF1434: HIGH PRESSURE PUMP",
+    "P1518": "DF225: STABILISED VOLTAGE REGULATOR",
+    "P1525": "DF1012: CONSISTENT MULTIPLEX SIGNALS FOR CC/SL",
+    "P1544": "DF310: TEMP. SENSOR UPSTREAM OF PARTICLE FILTER",
+    "P1546": "DF321: TEMP. UPSTREAM OF PARTICLE FILTER",
+    "P1589": "DF1437: NEUTRAL SWITCH CIRCUIT",
+    "P158A": "DF1681: END OF CLUTCH SWITCH TRAVEL CIRCUIT",
+    "P160C": "DF567: COMPUTER",
+    "P1620": "DF980: PROPORTIONAL RICHNESS SENSOR FUNCTION",
+    "P1625": "DF1443: DOWNSTREAM OXYGEN SENSOR",
+    "P1641": "DF032: THERMOPLUNGER 1 RELAY CONTROL CIRCUIT",
+    "P1642": "DF033: THERMOPLUNGER 2 RELAY CONTROL CIRCUIT",
+    "P1643": "DF034: THERMOPLUNGER 3 RELAY CONTROL CIRCUIT",
+    "P181B": "INCOMP SELF SHUT (Transfer Case Motor Self-Shut Incomplete)",
+    "P18CD": "INCOMP SELF SHUT (Rear Differential Lock Self-Shut Incomplete)",
+    "P2000": "DF1095: NOX TRAP",
+    "P2002": "DF297: PARTICLE FILTER",
+    "P2031": "DF1334: CAT. CONV. UPSTREAM TEMPERATURE SENSOR CIRCUIT",
+    "P2080": "DF778: TURBINE DOWNSTREAM TEMPERATURE REGULATION",
+    "P2100": "DF641: INLET AIR FLAP CIRCUIT",
+    "P2119": "DF323: AIR INLET FLAP",
+    "P2120": "DF975: PEDAL POTENTIOMETER CIRCUIT TRACK 2",
+    "P2226": "DF200: ATMOSPHERIC PRESSURE SENSOR",
+    "P2243": "DF1169: PROPORTIONAL RICHNESS SENSOR CIRCUIT",
+    "P2244": "DF1170: PROPORTIONAL RICHNESS SENSOR CIRCUIT",
+    "P2263": "DF569: BOOST PRESSURE CIRCUIT",
+    "P2264": "DF293: WATER IN DIESEL DETECTOR",
+    "P2452": "DF315: PARTICLE FILTER PRESSURE DIFF. SENSOR",
+    "P2457": "DF325: EXHAUST GAS RECIRCULATION FUNCTION",
+    "P2458": "DF1692: PARTICLE FILTER REGENERATION MODE",
+    "P245A": "DF304: EGR BYPASS CIRCUIT",
+    "P24A7": "DF1359: FIRST EGR WATER PUMP CONTROL CIRCUIT",
+    "P24A8": "DF1360: SECOND EGR WATER PUMP CONTROL CIRCUIT",
+    "P2504": "DF046: BATTERY VOLTAGE 12 V",
+    "P2527": "DF152: VACUUM SENSOR CIRCUIT",
+    "P253F": "DF1020: ENGINE OIL DILUTION",
+    "P2626": "DF1263: PROPORTIONAL RICHNESS SENSOR CIRCUIT",
+    "P2681": "DF1408: COOLANT CIRCUIT SWITCHING SOLENOID VALVE",
+    "P2A06": "DF1264: PROPORTIONAL RICHNESS SENSOR CIRCUIT",
+    "U0019": "DF1413: BUS LIN OFF",
+    "U0101": "DF101: MULTIPLEXED TRACTION CONTROL CONNECTION",
+    "U0111": "DF1415: NO COMMUNICATION WITH ALTERNATOR",
+    "U0121": "DF101: MULTIPLEXED TRACTION CONTROL CONNECTION",
+    "U0298": "DF1553: INJECTION INTERFACE",
+    "U0299": "DF1523: MULTIPLEXED NETWORK",
+    "U0315": "DF1187: VEHICLE SPEED MULTIPLEXED INFORMATION",
+    "U0402": "DF1235: AUTOMATIC TRANSMISSION",
+    "U0415": "DF1063: MULTIPLEXED TRACTION CONTROL CONNECTION"
+  }
+}

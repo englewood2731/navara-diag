@@ -20,8 +20,11 @@ import java.util.concurrent.atomic.AtomicLong
 class ElmWorker(
     val safetyGate: SafetyGate = SafetyGate(),
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
-    private val maxWireEvents: Int = 400
+    private val maxWireEvents: Int = DEFAULT_MAX_WIRE_EVENTS
 ) {
+    companion object {
+        const val DEFAULT_MAX_WIRE_EVENTS = 2000
+    }
     enum class Priority {
         HIGH, // Priority 0: Armed writes, on-demand DDT reads, DTC scans, scenarios
         LOW   // Priority 1: Background telemetry loop
@@ -166,6 +169,27 @@ class ElmWorker(
 
     fun clearWireLog() {
         _wireLog.value = emptyList()
+    }
+
+    /**
+     * Polls live ELM327 battery voltage via `ATRV` at LOW priority and updates [connectionState].
+     * Called on the TelemetryEngine Slow Tier so voltage updates dynamically after engine start.
+     */
+    suspend fun refreshBatteryVoltage(): String? {
+        val raw = runCatching {
+            sendRaw("ATRV", target = null, priority = Priority.LOW, timeoutMs = 2000L)
+        }.getOrNull() ?: return null
+        val cleaned = raw
+            .replace(">", "")
+            .replace("\r", "")
+            .replace("\n", "")
+            .trim()
+        val match = Regex("""\d+(?:\.\d+)?V""", RegexOption.IGNORE_CASE).find(cleaned)
+        val formatted = match?.value?.uppercase() ?: cleaned.takeIf { it.isNotEmpty() && !it.contains("ERR", true) }
+        if (formatted != null) {
+            _connectionState.value = _connectionState.value.copy(batteryVoltage = formatted)
+        }
+        return formatted
     }
 
     private suspend fun processJob(job: WorkerJob) {

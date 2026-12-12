@@ -568,7 +568,8 @@ private fun DpfForensicsCard(
                 }
 
                 snapshot.historySlots.forEach { slot ->
-                    val burnGood = slot.burntSootRatioPct >= 90.0
+                    val burnGood = slot.burntSootRatioPct >= com.example.engines.TelemetryEngine.REGEN_COMPLETE_BURN_THRESHOLD_PCT
+                    val stopNormal = slot.stopReasonCode == 2 || slot.stopReasonCode == 0
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -612,7 +613,7 @@ private fun DpfForensicsCard(
                             Text(
                                 text = slot.stopReasonLabel,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (slot.stopReasonCode == 1) tc.mutedText else tc.racingAmber
+                                color = if (stopNormal) tc.safeEmerald else tc.racingAmber
                             )
                         }
                     }

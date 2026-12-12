@@ -66,6 +66,7 @@ fun ModulesScreen(
     safety: SafetyState,
     isLiveTransport: Boolean,
     onScanAllModules: () -> Unit,
+    onToggleScanFittedOnly: () -> Unit,
     onSelectModule: (String) -> Unit,
     onOpenDryRun: (VehicleModuleSpec, ClipCommandSpec) -> Unit,
     onDismissDryRun: () -> Unit,
@@ -76,8 +77,13 @@ fun ModulesScreen(
     val tc = LocalTelemetryColors.current
     var selectedCategory by remember { mutableStateOf<ClipCommandCategory?>(null) }
 
+    val displayedModules = if (state.scanFittedOnly) {
+        allModules.filter { it.fittedOnTargetTrim }.ifEmpty { allModules }
+    } else {
+        allModules
+    }
     val selectedSpec = allModules.firstOrNull { it.addressHex == state.selectedModuleAddr }
-        ?: allModules.first()
+        ?: displayedModules.first()
     val scannedResult = state.scannedModules.firstOrNull { it.spec.addressHex == selectedSpec.addressHex }
 
     val filteredCommands = if (selectedCategory == null) {
@@ -99,43 +105,63 @@ fun ModulesScreen(
                 border = BorderStroke(1.dp, tc.gridBorder),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "X60B / N_H60A MULTI-MODULE SCAN",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "PyREN3 / CLIP dealer sweep across ${allModules.size} verified CAN modules • No silent 14FFFFFF clears",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = tc.mutedText
-                        )
-                    }
-                    Button(
-                        onClick = onScanAllModules,
-                        enabled = !state.isScanning,
-                        modifier = Modifier.testTag("clip_scan_modules_button")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        if (state.isScanning) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                        } else {
-                            Icon(Icons.Default.Radar, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = "X60B / N_H60A MULTI-MODULE SCAN",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "PyREN3 / CLIP sweep (${displayedModules.size} ${if (state.scanFittedOnly) "fitted" else "total"} modules) • No silent 14FFFFFF clears",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = tc.mutedText
+                            )
                         }
-                        Spacer(modifier = Modifier.size(6.dp))
-                        Text(if (state.isScanning) "Scanning..." else "Auto-Scan")
+                        Button(
+                            onClick = onScanAllModules,
+                            enabled = !state.isScanning,
+                            modifier = Modifier.testTag("clip_scan_modules_button")
+                        ) {
+                            if (state.isScanning) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Default.Radar, contentDescription = null, modifier = Modifier.size(18.dp))
+                            }
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text(if (state.isScanning) "Scanning..." else "Auto-Scan")
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val fittedCount = allModules.count { it.fittedOnTargetTrim }
+                        FilterChip(
+                            selected = state.scanFittedOnly,
+                            onClick = { if (!state.scanFittedOnly) onToggleScanFittedOnly() },
+                            label = { Text("Fitted ($fittedCount)") },
+                            modifier = Modifier.testTag("scan_scope_fitted_chip")
+                        )
+                        FilterChip(
+                            selected = !state.scanFittedOnly,
+                            onClick = { if (state.scanFittedOnly) onToggleScanFittedOnly() },
+                            label = { Text("All X60B (${allModules.size})") },
+                            modifier = Modifier.testTag("scan_scope_all_chip")
+                        )
                     }
                 }
             }
         }
 
-        // Module Selector Strip (All 17 verified X60A / X60B ECUs)
+        // Module Selector Strip
         item {
             Row(
                 modifier = Modifier
@@ -143,7 +169,7 @@ fun ModulesScreen(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                allModules.forEach { mod ->
+                displayedModules.forEach { mod ->
                     val scan = state.scannedModules.firstOrNull { it.spec.addressHex == mod.addressHex }
                     val isSelected = mod.addressHex == selectedSpec.addressHex
                     val dtcCount = scan?.dtcs?.size ?: 0
@@ -260,10 +286,23 @@ fun ModulesScreen(
                     when {
                         scannedResult == null -> {
                             Text(
-                                text = "Run Auto-Scan above to inspect UDS 19 02 FF fault memory across all modules (including N_H60A_4WD P181B).",
+                                text = "Run Auto-Scan above to inspect UDS fault memory across fitted modules (SID309 1902AF/3B, 4WD P181B, DIFF_LOCK P18CD).",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = tc.mutedText
                             )
+                        }
+                        !scannedResult.responded -> {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Default.Warning, contentDescription = null, tint = tc.racingAmber)
+                                Text(
+                                    text = "No positive response from ${selectedSpec.code} (${selectedSpec.txHeader}/${selectedSpec.rxFilter}) — module offline, sleeping, or not fitted on this trim.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = tc.racingAmber
+                                )
+                            }
                         }
                         scannedResult.dtcs.isEmpty() -> {
                             Row(

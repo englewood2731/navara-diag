@@ -1,37 +1,26 @@
-# Python
-.venv/
-__pycache__/
-*.py[cod]
-*.egg-info/
-.pytest_cache/
-.ruff_cache/
-
-# Local secrets & runtime config
-config.toml
+# Local secrets, signing keys & SDK pointers
+debug.keystore
+local.properties
+*.jks
+*.keystore
 .env
 
-# Local proprietary databases, dumps & logs (keep directory .gitkeep files)
-data/ddt/*
-!data/ddt/.gitkeep
-data/clip/*
-!data/clip/.gitkeep
-data/dumps/*
-!data/dumps/.gitkeep
-data/logs/*
-!data/logs/.gitkeep
+# Proprietary ECU databases & raw external archives
+data/
+*.zip
+*.cab
+*.hdr
 
-# External vendored PyREN3 clone
-vendor/pyren3/
-
-# Frontend build artifacts
-frontend/node_modules/
-frontend/dist/
-
-# Android / Gradle / AI Studio caches
+# Android / Gradle / IDE caches
 .gradle/
 .aistudio/
 build/
 app/build/
 *.iml
 .idea/
+captures/
 
+# Python helper caches
+.venv/
+__pycache__/
+*.py[cod]

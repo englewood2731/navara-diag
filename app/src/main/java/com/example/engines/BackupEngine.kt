@@ -296,7 +296,7 @@ class BackupEngine(
             appendLine("Part Number (F187) : ${decodePartNumberAscii(payload)}")
             appendLine("Ident (2180)       : ${decodeIdentSummary(payload)}")
             appendLine()
-            appendLine("--- SID309 INJECTOR CALIBRATION CODES (CYL 1–4) ---")
+            appendLine("--- SID309 INJECTOR CALIBRATION CODES (CYL 1–4, CLIP ID009–ID012 ORDER: CKS+I2C+ICVA) ---")
             for (cyl in 1..4) {
                 val i2cDid = INJECTOR_I2C_DATA_DIDS[cyl - 1]
                 val cksDid = INJECTOR_I2C_CKS_DIDS[cyl - 1]
@@ -305,7 +305,8 @@ class BackupEngine(
                 val cksVal = payload.didValues[cksDid] ?: "MISSING"
                 val icvaRaw = payload.didValues[icvaDid]
                 val icvaAscii = icvaRaw?.let { "${hexToAsciiSafe(it)} [$it]" } ?: "MISSING"
-                appendLine("Cyl $cyl | I2C($i2cDid)=$i2cVal | CKS($cksDid)=$cksVal | ICVA($icvaDid)=$icvaAscii")
+                val fullClip = assembleClipInjectorCode(payload, cyl) ?: "INCOMPLETE"
+                appendLine("Cyl $cyl | CLIP=$fullClip | CKS($cksDid)=$cksVal | I2C($i2cDid)=$i2cVal | ICVA($icvaDid)=$icvaAscii")
             }
             if (payload.missingDids.isNotEmpty()) {
                 appendLine()
@@ -377,6 +378,18 @@ class BackupEngine(
             val raw = payload.didValues["2180"] ?: return "—"
             val ascii = hexToAsciiSafe(raw)
             return if (ascii != raw && ascii.length >= 4) "$ascii [$raw]" else raw
+        }
+
+        /**
+         * Assembles the official Renault CLIP v247 (SG0111594.p Identification\I009..I012)
+         * piezo injector code order: `CKS + I2C + ICVA` per cylinder (1..4).
+         */
+        fun assembleClipInjectorCode(payload: BackupPayload, cylinder: Int): String? {
+            if (cylinder !in 1..4) return null
+            val cks = payload.didValues[INJECTOR_I2C_CKS_DIDS[cylinder - 1]] ?: return null
+            val i2c = payload.didValues[INJECTOR_I2C_DATA_DIDS[cylinder - 1]] ?: return null
+            val icva = payload.didValues[INJECTOR_ICVA_ASCII_DIDS[cylinder - 1]] ?: return null
+            return "${hexToAsciiSafe(cks)}${hexToAsciiSafe(i2c)}${hexToAsciiSafe(icva)}"
         }
     }
 }

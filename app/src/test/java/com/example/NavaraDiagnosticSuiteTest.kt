@@ -2,6 +2,7 @@ package com.example
 
 import com.example.data.InMemoryBackupSnapshotStore
 import com.example.engines.BackupEngine
+import com.example.engines.BackupPayload
 import com.example.engines.BackupRequiredException
 import com.example.engines.ClipEngine
 import com.example.engines.DdtEngine
@@ -9,6 +10,7 @@ import com.example.engines.DdtFieldSpec
 import com.example.engines.ScenarioEngine
 import com.example.engines.TelemetryEngine
 import com.example.engines.TelemetrySample
+import com.example.engines.VehicleProfileLoader
 import com.example.transport.BleTransport
 import com.example.transport.BluetoothClassicTransport
 import com.example.transport.ElmCommandTimeoutException
@@ -36,6 +38,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -249,23 +252,23 @@ class NavaraDiagnosticSuiteTest {
             assertEquals("P181B", mod4wd.dtcs.first().code)
 
             val sidModule = clipEngine.getModule("7A")!!
-            val rz012 = clipEngine.getCommandsForModule("7A").first { it.id == "RZ012" }
+            val rz073 = clipEngine.getCommandsForModule("7A").first { it.id == "RZ073" }
             assertEquals(
-                listOf("10C0", "2E24970000", "2E24FD80000000", "2E24C27FFF", "1081"),
-                rz012.hexSequence
+                listOf("10C0", "2E24FB7FFF", "2E24970000", "2E24FD80000000", "2E24C27FFF", "1081"),
+                rz073.hexSequence
             )
 
-            // Un-armed RZ012 MUST fail with ReadOnlyViolationException and log BLOCKED on wire audit
+            // Un-armed RZ073 MUST fail with ReadOnlyViolationException and log BLOCKED on wire audit
             try {
-                clipEngine.executeCommand(sidModule, rz012, armToken = null)
-                fail("Un-armed RZ012 must be blocked")
+                clipEngine.executeCommand(sidModule, rz073, armToken = null)
+                fail("Un-armed RZ073 must be blocked")
             } catch (_: ReadOnlyViolationException) {
                 assertTrue(worker.wireLog.value.any { it.direction == WireDirection.BLOCKED })
             }
 
-            // Armed RZ012 in Replay mode captures all 12 injector DIDs (I2C + CKS + ICVA) + 2180/F187/F190
+            // Armed RZ073 in Replay mode captures all 12 injector DIDs (I2C + CKS + ICVA) + 2180/F187/F190
             val armed = gate.arm(120)
-            val exec = clipEngine.executeCommand(sidModule, rz012, armed.armToken)
+            val exec = clipEngine.executeCommand(sidModule, rz073, armed.armToken)
             assertTrue(exec.success)
             assertNotNull(exec.backupSnapshot)
             val backupPayload = backupEngine.parsePayload(exec.backupSnapshot!!)
@@ -428,7 +431,11 @@ class NavaraDiagnosticSuiteTest {
             4 to "DeSOx Need"
         )
         assertEquals(expectedReasons, TelemetryEngine.START_REASONS)
-        assertEquals(mapOf(0 to "None"), TelemetryEngine.STOP_REASONS)
+        assertEquals(
+            mapOf(0 to "None", 2 to "Complete (Normal)", 5 to "Interrupted (Aborted)"),
+            TelemetryEngine.STOP_REASONS
+        )
+        assertEquals(75.0, TelemetryEngine.REGEN_COMPLETE_BURN_THRESHOLD_PCT, 0.001)
 
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         try {
@@ -448,7 +455,8 @@ class NavaraDiagnosticSuiteTest {
             assertTrue(forensics.historySlots.any { it.startReasonLabel == "Regen Restart" })
             assertTrue(forensics.historySlots.any { it.startReasonLabel == "Speed Req" })
             assertTrue(forensics.historySlots.any { it.startReasonLabel == "DeSOx Need" })
-            assertTrue(forensics.historySlots.all { it.stopReasonLabel == "None" || it.stopReasonLabel.startsWith("Code ") })
+            assertEquals("Complete (Normal)", forensics.historySlots[0].stopReasonLabel)
+            assertEquals("Interrupted (Aborted)", forensics.historySlots[1].stopReasonLabel)
         } finally {
             scope.cancel()
         }
@@ -511,11 +519,11 @@ class NavaraDiagnosticSuiteTest {
                 assertTrue("Expected $expectedCmd to transmit live in READ_ONLY", expectedCmd in transmittedFrames)
             }
 
-            // 3. VP010 read-only injector backup command ALSO succeeds live while unarmed!
+            // 3. SC075 read-only injector backup command ALSO succeeds live while unarmed!
             val sidModule = clipEngine.getModule("7A")!!
-            val vp010 = clipEngine.getCommandsForModule("7A").first { it.id == "VP010" }
-            assertTrue(vp010.verifiedForLive)
-            val vpRes = clipEngine.executeCommand(sidModule, vp010, armToken = null)
+            val sc075 = clipEngine.getCommandsForModule("7A").first { it.id == "SC075" }
+            assertTrue(sc075.verifiedForLive)
+            val vpRes = clipEngine.executeCommand(sidModule, sc075, armToken = null)
             assertTrue(vpRes.success)
 
             // 4. Arm SafetyGate — destructive 2E/30/31 commands remain REPLAY_ONLY on live transport
@@ -536,7 +544,7 @@ class NavaraDiagnosticSuiteTest {
             }
 
             val sidCommands = clipEngine.getCommandsForModule("7A")
-            listOf("RZ012", "RZ005", "RZ007", "AC014").forEach { cmdId ->
+            listOf("RZ073", "RZ012", "RZ_OCS", "SC051", "AC014").forEach { cmdId ->
                 val spec = sidCommands.first { it.id == cmdId }
                 assertFalse("$cmdId must stay verifiedForLive=false", spec.verifiedForLive)
                 try {
@@ -805,7 +813,7 @@ class NavaraDiagnosticSuiteTest {
             val telemetry = TelemetryEngine(worker = worker, scope = scope)
 
             val fastCmds = setOf("22242C", "222542", "222442", "222441", "222056", "22280D", "010C", "222401")
-            val slowCmds = setOf("222439", "2224F3", "222432", "222001", "22211B", "222558", "010D")
+            val slowCmds = setOf("222439", "2224F3", "222432", "222001", "22211B", "222558", "010D", "ATRV")
 
             // Tick 0: polls BOTH Fast Tier and Slow Tier
             sentCmds.clear()
@@ -1006,6 +1014,123 @@ class NavaraDiagnosticSuiteTest {
                 assertFalse(flakyLiveTransport.isConnected)
                 assertEquals(SafetyMode.READ_ONLY, gate.state.value.mode)
             }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    // ---- Clean v2: Generated Profile Loader, SID309 1902AF/19023B Fallback, P18CD, & Live Fixes ----
+
+    @Test
+    fun vehicleProfileLoader_parsesGeneratedNavaraD23Profile_andFeedsClipEngine() {
+        val candidates = listOf(
+            java.io.File("src/main/assets/profiles/navara_d23_sid309.json"),
+            java.io.File("app/src/main/assets/profiles/navara_d23_sid309.json")
+        )
+        val profileFile = candidates.firstOrNull { it.exists() }
+            ?: fail("Generated navara_d23_sid309.json asset missing") as Nothing
+        val bundle = VehicleProfileLoader.parseJson(profileFile.readText(Charsets.UTF_8))
+
+        assertEquals(2, bundle.schemaVersion)
+        assertEquals(17, bundle.modules.size)
+        assertEquals(10, bundle.modules.count { it.fittedOnTargetTrim })
+        assertEquals(7, bundle.modules.count { !it.fittedOnTargetTrim })
+        assertTrue("Factory CLIP 11594+11638 DTC table must contain >= 300 entries", bundle.dtcDescriptions.size >= 300)
+
+        val sid = bundle.modules.first { it.addressHex == "7A" }
+        assertEquals("1902AF", sid.dtcReadCmd)
+        assertTrue("19023B" in sid.dtcReadFallbacks)
+
+        // Verify factory CLIP English DTC decoding & 1B:P18CD chassis DTC
+        val dtcP0115 = ClipEngine.decodeUdsDtcResponse("59020901150008", "7A", bundle).first()
+        assertEquals("P0115", dtcP0115.code)
+        assertTrue(dtcP0115.description.contains("WATER TEMPERATURE", ignoreCase = true))
+
+        val dtcP18cd = ClipEngine.decodeUdsDtcResponse("59020918CD0008", "1B", bundle).first()
+        assertEquals("P18CD", dtcP18cd.code)
+        assertTrue(dtcP18cd.description.contains("Rear Differential Lock", ignoreCase = true))
+    }
+
+    @Test
+    fun clipEngine_handlesSid309MaskFallback_p18cdOnDiffLock_andFittedOnlyScan() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val worker = ElmWorker(scope = scope)
+            val replay = ReplayTransport(enableDynamicDrift = false).apply { deterministicFixtureMode = true }
+            worker.connect(replay)
+
+            // Confirm ReplayTransport mirrors real 2017 SID309 rejecting 1902FF with NRC 0x12
+            val rawFf = worker.sendUds("1902FF", ElmWorker.EcuTarget("7E0", "7E8"), expectedPrefix = "5902")
+            assertTrue("SID309 must reject 1902FF with 7F1912", rawFf.isNegativeResponse)
+
+            val clipEngine = ClipEngine(worker, BackupEngine(worker, InMemoryBackupSnapshotStore()))
+
+            // Fitted-only scan hits 10 modules (skips 7 optional NO DATA trims), with SID309 online via 1902AF
+            val fittedScan = clipEngine.scanAllModules(fittedOnly = true)
+            assertEquals(10, fittedScan.size)
+            val sidRes = fittedScan.first { it.spec.addressHex == "7A" }
+            assertTrue("SID309 must come back online via 1902AF/19023B", sidRes.responded)
+
+            // Verify DIFF_LOCK (1B @ 7A4/7AC) decodes live-observed P18CD stored DTC
+            val diffRes = fittedScan.first { it.spec.addressHex == "1B" }
+            assertTrue(diffRes.responded)
+            assertEquals("P18CD", diffRes.dtcs.first().code)
+            assertTrue(diffRes.dtcs.first().description.contains("INCOMP SELF SHUT"))
+
+            // Full scan covers all 17 modules
+            val fullScan = clipEngine.scanAllModules(fittedOnly = false)
+            assertEquals(17, fullScan.size)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun liveFixes_wireBuffer2000_slowTierVoltageRefresh_andClipInjectorAssembly() = runBlocking {
+        assertEquals(2000, ElmWorker.DEFAULT_MAX_WIRE_EVENTS)
+
+        // Verify BackupEngine assembles CLIP ID009-ID012 order: CKS + I2C + ICVA
+        val payload = BackupPayload(
+            ecuName = "SID309",
+            txHeader = "7E0",
+            rxFilter = "7E8",
+            screenName = "Test",
+            reason = "Unit test",
+            timestampMs = 0L,
+            didValues = mapOf(
+                "FD1D" to "3132",         // ASCII "12"
+                "FD0D" to "41424344",     // ASCII "ABCD"
+                "FE61" to "413130"        // ASCII "A10"
+            )
+        )
+        assertEquals("12ABCDA10", BackupEngine.assembleClipInjectorCode(payload, 1))
+        assertNull(BackupEngine.assembleClipInjectorCode(payload, 2))
+
+        // Verify Slow-Tier telemetry refreshes battery voltage from ATRV
+        val backingReplay = ReplayTransport(enableDynamicDrift = false).apply { deterministicFixtureMode = true }
+        var voltageReply = "11.8V\r\r>"
+        val voltageTransport = object : ElmTransport {
+            override val uri: String = "replay://voltage-test"
+            override val label: String = "Voltage Test"
+            override val isConnected: Boolean get() = backingReplay.isConnected
+            override suspend fun connect() = backingReplay.connect()
+            override suspend fun disconnect() = backingReplay.disconnect()
+            override suspend fun sendCommand(command: String, timeoutMs: Long): String {
+                return if (command.trim().equals("ATRV", ignoreCase = true)) voltageReply
+                else backingReplay.sendCommand(command, timeoutMs)
+            }
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val worker = ElmWorker(scope = scope)
+            worker.connect(voltageTransport)
+            assertEquals("11.8V", worker.connectionState.value.batteryVoltage)
+
+            // Engine starts -> alternator rises to 14.2V -> Slow Tier updates connectionState
+            voltageReply = "14.2V\r\r>"
+            val telemetry = TelemetryEngine(worker = worker, scope = scope)
+            telemetry.pollSingleSample(includeSlowTier = true)
+            assertEquals("14.2V", worker.connectionState.value.batteryVoltage)
         } finally {
             scope.cancel()
         }

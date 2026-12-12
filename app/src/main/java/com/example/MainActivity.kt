@@ -432,6 +432,7 @@ fun NavaraDiagApp(viewModel: DiagnosticViewModel = viewModel()) {
                                     safety = safety,
                                     isLiveTransport = connection.isLiveTransport,
                                     onScanAllModules = viewModel::scanAllX60bModules,
+                                    onToggleScanFittedOnly = viewModel::toggleScanFittedOnly,
                                     onSelectModule = viewModel::selectModule,
                                     onOpenDryRun = viewModel::openClipDryRun,
                                     onDismissDryRun = viewModel::dismissClipDryRun,

@@ -139,7 +139,7 @@ fun BackupSnapshotInspectorDialog(
                 ) {
                     Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = "CYLINDER 1–4 INJECTOR CODES (I2C / CKS / ICVA)",
+                            text = "CYLINDER 1–4 INJECTOR CODES (CLIP CKS + I2C + ICVA)",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                             color = tc.safeEmerald
                         )
@@ -151,6 +151,7 @@ fun BackupSnapshotInspectorDialog(
                             val cksHex = payload.didValues[cksDid]
                             val icvaHex = payload.didValues[icvaDid]
                             val icvaAscii = icvaHex?.let { BackupEngine.hexToAsciiSafe(it) }
+                            val clipFull = BackupEngine.assembleClipInjectorCode(payload, cyl)
 
                             Column(
                                 modifier = Modifier
@@ -160,13 +161,13 @@ fun BackupSnapshotInspectorDialog(
                                 verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 Text(
-                                    text = "CYL $cyl  •  ICVA ($icvaDid): ${icvaAscii ?: "MISSING"}",
+                                    text = "CYL $cyl  •  CLIP: ${clipFull ?: "INCOMPLETE"}",
                                     fontFamily = JetBrainsMonoFamily,
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = if (icvaAscii != null) tc.cyanTelemetry else tc.racingAmber
+                                    color = if (clipFull != null) tc.cyanTelemetry else tc.racingAmber
                                 )
                                 Text(
-                                    text = "I2C ($i2cDid): ${i2cHex ?: "MISSING"}  |  CKS ($cksDid): ${cksHex ?: "MISSING"}",
+                                    text = "CKS($cksDid): ${cksHex ?: "MISSING"} | I2C($i2cDid): ${i2cHex ?: "MISSING"} | ICVA($icvaDid): ${icvaAscii ?: "MISSING"}",
                                     fontFamily = JetBrainsMonoFamily,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurface

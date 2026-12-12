@@ -74,7 +74,7 @@ class ReplayTransport(
     // Mutable ECU DID store allowing armed 2E / 3B writes & rollback verification in Replay mode
     private val sid309WritableDids = mutableMapOf(
         "2432" to "23AA", // Read-only CSF upstream temperature setpoint (640.0 °C)
-        "24FB" to "8004", // Diff pressure adaptation offset (+4 hPa)
+        "24FB" to "7FFE", // Diff pressure adaptation offset (-2 hPa, live 2026-12-11 capture)
         "24C2" to "8003", // Memorised diff pressure offset 24C2 (+3 mbar)
         "2497" to "0078", // Estimated soot mass offset for cold start (1.20 g)
         "2499" to "01",   // Active calculation of soot mass offset (1 = activated)
@@ -114,7 +114,7 @@ class ReplayTransport(
         "7E0" to mutableListOf<String>(), // SID309 (7A) clean
         "748" to mutableListOf("181B0009"), // N_H60A_4WD (1E, 748/768): P181B (testFailed + confirmed, MIL off)
         "740" to mutableListOf("50350008"), // ABS-VDC (01, 740/760): C1035 stored
-        "7A4" to mutableListOf<String>(), // DIFF_LOCK (1B, 7A4/7AC)
+        "7A4" to mutableListOf("18CD0008"), // DIFF_LOCK (1B, 7A4/7AC): P18CD stored (live 2026-12-11 capture)
         "745" to mutableListOf("95600008"), // BCM (26, 745/765): B1560 stored
         "74D" to mutableListOf<String>(), // USM (27, 74D/76D)
         "744" to mutableListOf<String>(), // HVAC (29, 744/764)
@@ -185,6 +185,11 @@ class ReplayTransport(
         }
 
         if (cmd.startsWith("1902")) {
+            val mask = cmd.drop(4).take(2)
+            // Real 2017 SID309 uses 1902AF (V5ecu.zip) or 19023B (CLIP 11594) and rejects 1902FF with NRC 0x12
+            if (mask == "FF") {
+                return "7F1912\r\r>"
+            }
             val dtcs = moduleDtcs["7E0"].orEmpty().joinToString("")
             return "590209$dtcs\r\r>"
         }
@@ -221,7 +226,7 @@ class ReplayTransport(
             val did = cmd.substring(2, 6)
             val valueHex = cmd.substring(6)
             sid309WritableDids[did] = valueHex
-            if (did == "24C2" && valueHex == "7FFF") {
+            if ((did == "24C2" || did == "24FB") && valueHex == "7FFF") {
                 sid309WritableDids["24FB"] = "8000"
             }
             return "6E$did\r\r>"
@@ -270,7 +275,10 @@ class ReplayTransport(
             )
             // Start reasons (10 bytes, A..J => H09..H00): values 1=High Soot, 2=Regen Restart, 3=Speed Req, 4=DeSOx Need
             "25A2" -> return formatMultiFrame("6225A201020101030104010201")
-            "255C" -> return formatMultiFrame("62255C01010102010101030101")
+            // Stop reasons (10 bytes, A..J => H09..H00): live 2026-12-11 SID309 values 2=Complete (Normal), 5=Interrupted (Aborted)
+            "255C" -> return formatMultiFrame("62255C05020205050502050502")
+            // Unsupported on 2017 AU SID309 (observed 7F2212 live on 2026-12-11)
+            "3439" -> return "7F2212\r\r>"
         }
 
         if (deterministicFixtureMode) {

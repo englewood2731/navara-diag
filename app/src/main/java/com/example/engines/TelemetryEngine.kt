@@ -314,6 +314,9 @@ class TelemetryEngine(
             speed = if (spdFrame != null && spdFrame.bytes.size >= 3) {
                 spdFrame.bytes[2].toInt() and 0xFF
             } else (prevSlow?.speedKmh ?: 0)
+
+            // Refresh live ELM327 battery voltage (ATRV) on Slow Tier so header reflects alternator voltage
+            runCatching { worker.refreshBatteryVoltage() }
         } else {
             egtTurbo = prevSlow!!.egtPreTurboC
             egtPreCat = prevSlow.egtPreCatC
@@ -394,6 +397,7 @@ class TelemetryEngine(
         val startBytes = readDid("25A2")
         val stopBytes = readDid("255C")
 
+        val profileTelemetry = VehicleProfileLoader.current()?.sid309Telemetry
         val slots = (0..9).map { slot ->
             val wordByteIdx = (9 - slot) * 2
             val singleByteIdx = 9 - slot
@@ -404,15 +408,22 @@ class TelemetryEngine(
             val startCode = if (singleByteIdx in startBytes.indices) (startBytes[singleByteIdx].toInt() and 0x07) else 0
             val stopCode = if (singleByteIdx in stopBytes.indices) (stopBytes[singleByteIdx].toInt() and 0x07) else 0
 
+            val startLabel = profileTelemetry?.regenStartReasons?.get(startCode.toString())
+                ?: START_REASONS[startCode]
+                ?: "Code $startCode"
+            val stopLabel = profileTelemetry?.regenStopReasons?.get(stopCode.toString())
+                ?: STOP_REASONS[stopCode]
+                ?: "Code $stopCode"
+
             RegenHistorySlot(
                 slotIndex = slot,
                 distanceBetweenRegensKm = distKm,
                 sootAtStartG = startSootG,
                 burntSootRatioPct = burntRatio,
                 startReasonCode = startCode,
-                startReasonLabel = START_REASONS[startCode] ?: "Code $startCode",
+                startReasonLabel = startLabel,
                 stopReasonCode = stopCode,
-                stopReasonLabel = STOP_REASONS[stopCode] ?: "Code $stopCode"
+                stopReasonLabel = stopLabel
             )
         }
 
@@ -488,11 +499,21 @@ class TelemetryEngine(
         )
 
         /**
+         * Empirical 2017 Navara D23 SID309 complete-burn threshold (normal Code 2 completions
+         * burn 76.1%–80.1% of the 15.0 g trigger load).
+         */
+        const val REGEN_COMPLETE_BURN_THRESHOLD_PCT = 75.0
+
+        /**
          * SID309 22255C Regen Stop Reason (byte & 7, 3-bit raw code).
-         * sid309_full_spec.txt contains no ENUM table for 22255C, so raw 3-bit codes are shown verbatim.
+         * Empirically verified from live 2017 Navara D23 10-slot EEPROM history (2026-12-11):
+         * - Code 2: Normal complete burn (76.1% - 80.1% burnt across H00/H04/H07/H08)
+         * - Code 5: Interrupted / aborted burn (0.1% - 60.7% burnt across H01/H02/H03/H05/H06/H09)
          */
         val STOP_REASONS = mapOf(
-            0 to "None"
+            0 to "None",
+            2 to "Complete (Normal)",
+            5 to "Interrupted (Aborted)"
         )
 
         fun parseTorqueCsv(csvText: String): List<TorquePidPreset> {

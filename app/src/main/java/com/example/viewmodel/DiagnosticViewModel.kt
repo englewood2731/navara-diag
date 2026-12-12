@@ -71,6 +71,7 @@ import java.util.Locale
 
 data class ModulesUiState(
     val isScanning: Boolean = false,
+    val scanFittedOnly: Boolean = true,
     val scannedModules: List<ScannedModuleResult> = emptyList(),
     val selectedModuleAddr: String = "7A",
     val activeDryRun: ClipDryRunPreview? = null,
@@ -106,9 +107,10 @@ class DiagnosticViewModel(application: Application) : AndroidViewModel(applicati
     val safetyGate = SafetyGate()
     val worker = ElmWorker(safetyGate = safetyGate, scope = viewModelScope)
     val backupEngine = BackupEngine(worker = worker, store = repository.backupStore)
+    private val vehicleProfile = com.example.engines.VehicleProfileLoader.loadFromAssets(application)
     private val ddtCacheDir = File(application.filesDir, "ddt_cache")
     val ddtEngine = DdtEngine(worker = worker, backupEngine = backupEngine, cacheDir = ddtCacheDir)
-    val clipEngine = ClipEngine(worker = worker, backupEngine = backupEngine)
+    val clipEngine = ClipEngine(worker = worker, backupEngine = backupEngine, profileProvider = { vehicleProfile })
     val scenarioEngine = ScenarioEngine(worker = worker, backupEngine = backupEngine)
 
     private val logsDir = File(application.filesDir, "driving_logs")
@@ -523,12 +525,19 @@ class DiagnosticViewModel(application: Application) : AndroidViewModel(applicati
 
     // ---- Phase 3: Multi-Module Scan, DTCs & CLIP Operations ----
 
+    fun toggleScanFittedOnly() {
+        _modulesState.value = _modulesState.value.copy(
+            scanFittedOnly = !_modulesState.value.scanFittedOnly
+        )
+    }
+
     fun scanAllX60bModules() {
+        val fittedOnly = _modulesState.value.scanFittedOnly
         viewModelScope.launch {
             _modulesState.value = _modulesState.value.copy(isScanning = true, scannedModules = emptyList())
             runCatching {
                 val collected = mutableListOf<ScannedModuleResult>()
-                val all = clipEngine.scanAllModules { modRes ->
+                val all = clipEngine.scanAllModules(fittedOnly = fittedOnly) { modRes ->
                     collected.add(modRes)
                     _modulesState.value = _modulesState.value.copy(scannedModules = collected.toList())
                 }
@@ -537,7 +546,7 @@ class DiagnosticViewModel(application: Application) : AndroidViewModel(applicati
                 repository.saveDtcScan(
                     DtcScanRecordEntity(
                         scannedAtMs = System.currentTimeMillis(),
-                        vehicleProject = "X60B / N_H60A",
+                        vehicleProject = if (fittedOnly) "X60B / N_H60A (Fitted)" else "X60B / N_H60A (All)",
                         modulesResponded = responded,
                         totalDtcs = totalDtcs,
                         summaryJson = all.joinToString("; ") { "${it.spec.code}:${it.dtcs.size}" }

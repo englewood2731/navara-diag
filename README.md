@@ -1,22 +1,41 @@
 # Navara Diag (Android)
 
-Native Kotlin + Jetpack Compose unified diagnostic suite for the **2017 Nissan Navara D23 (`YS23` / Renault `M9T` 2.3L dCi, Continental `SID309`, `X60A`/`X60B`)**.
+Native **Kotlin + Jetpack Compose** diagnostic suite for the **2017 Nissan Navara D23 (`YS23` / Renault `M9T` 2.3L dCi, Continental `SID309`, `X60A`/`X60B`/`U60`)**.
 
-## Capabilities
+Built offline-first around a single generated vehicle profile (`app/src/main/assets/profiles/navara_d23_sid309.json`) compiled from verified DDT2000 (`V5ecu.zip`), `x60A`/`x60B` `addressing.xml`, and Renault CLIP v247 (`pyrendata_247` ECU `11594` `INJ_NISSAN_U60_M9T` + `11638`).
 
-1. **Transport-Level SafetyGate & Serialized `ElmWorker`**
-   - Boots in hard `READ_ONLY` mode; relocks automatically on disconnect or arm TTL expiry (default 120s, max 300s).
-   - Supports **Offline Replay** (seeded with verified Navara D23 `SID309` & `N_H60A_4WD` `P181B` captures), **Android BLE** (direct GATT to Veepeak OBDCheck BLE+), and **TCP Bridge** (`<host>:35000`).
-   - Standard ELM327 ISO-TP multi-frame reassembly (`ATFCSH`/`ATFCSD300000`/`ATFCSM1`) and live hex wire audit drawer (`TX` / `RX` / `BLOCKED` / ms).
+## Highlights
+- **Transport-Level `SafetyGate` + Serialized `ElmWorker`:** Hard `READ_ONLY` boot, TTL arming, `REPLAY_ONLY` guard on unverified live writes, 2,000-event wire audit log, and standard ELM327 ISO-TP multi-frame reassembly (`ATFCSH`/`ATFCSD300000`/`ATFCSM1`).
+- **Four Transports:** **Offline Replay** (seeded with real `2026-12-11` Navara D23 captures), **Bluetooth Classic SPP**, **Android BLE GATT** (Veepeak OBDCheck BLE+), and **TCP Bridge** (`<host>:35000`).
+- **Live Motorsport Cockpit & 10-Regen DPF Forensics:** Tiered Fast/Slow polling (with live Slow-Tier `ATRV` alternator voltage), CSV driving recorder, and 23-byte multi-frame EEPROM history (`22255A`/`22255B`/`22255D`/`2225A2`/`22255C`) with verified `Code 2` (*Complete*) / `Code 5` (*Interrupted*) labels and `75%` emerald burn threshold.
+- **Multi-Module Dealer Scanner & Factory DTC Table:** Fitted (10) / All X60B (17) sweep with `SID309` `1902AF` → `19023B` → `1902FF` fallback, 314 factory English DTC descriptions (including `1E:P181B` and `1B:P18CD`), and true CLIP `11594` command IDs (`RZ073`, `RZ012`, `SC017`, `SC051`, `SC075`, `RZ001`).
+- **SID309 Injector Backup & DDT Browser:** Safe `READ_ONLY` 12-DID injector snapshot (`CKS + I2C + ICVA` per CLIP `ID009`–`ID012`), `V5ecu.zip` SAF importer (filtering `x60A`/`x60B`/`u60`), and snapshot diff/rollback.
 
-2. **Live Motorsport Telemetry & 10-Regen DPF Forensics**
-   - Real-time gauges & multi-channel chart for DPF soot mass (`22242C`), auto-probed differential pressure (`222542` / `222443` / `222541`), Pre-Turbo/Pre-DPF/Post-DPF EGTs, combustion mode (`222056`), post-injection (`22280D`), oil dilution (`22211B`), and active DPF regen alert banner.
-   - Pre-bundled Torque CSV presets (`presets/*.csv`), custom CSV preset import, timestamped driving CSV logger, and one-tap 10-slot EEPROM regen history forensics (`22255A`–`2225A2`).
+## Repository Layout
+```text
+navara-diag/
+├── app/                              # Kotlin + Jetpack Compose Android app
+│   └── src/main/assets/profiles/
+│       └── navara_d23_sid309.json    # Generated vehicle profile (do not hand-edit)
+├── tools/
+│   └── build_profile.py              # Compiles V5ecu.zip + pyrendata_247 -> profile JSON
+├── fixtures/live_20261211/           # Real 2017 D23 drive CSV + deduplicated wire audits
+├── docs/
+│   ├── ARCHITECTURE.md               # Kotlin architecture, protocol hygiene, SafetyGate
+│   ├── OPERATOR_MANUAL.md            # Cab checklist & troubleshooting
+│   └── reference/                    # Verified DDT2000 & addressing.xml text extracts
+├── AGENTS.md                         # Engineering invariants
+└── .agents/rules/                    # ECU safety & protocol hygiene rules
+```
 
-3. **X60B Multi-Module Scanner, DTCs & Guided CLIP Operations**
-   - 10-module `X60B`/`N_H60A` auto-scan with ISO 14229 status-byte breakdown (`testFailed`, `confirmedDTC`, `pending`, `MIL`).
-   - Categorized `RZ`/`AC`/`VP`/`SC`/`Extended` command catalog with mandatory dry-run hex preview modal, risk-tier badges, and mandatory pre-write `SID309` injector (`I2C`/`ICVA`) backup stored locally in Room.
+## Build & Test
+```bash
+# 1. (Optional) Recompile profile JSON from local databases/
+python3 tools/build_profile.py
 
-4. **DDT Parameter Browser (`V5ecu.zip`), Diff/Rollback & Interactive Scenarios**
-   - Built-in verified `SID309` & `N_H60A_4WD` screens plus zero-permission Storage Access Framework import for `V5ecu.zip` (parsed in-place without extraction) with automatic `READ-ONLY` vs `WRITE-ENABLED` tagging.
-   - Armed DDT writes with pre-write rollback snapshots, before/after diff verification, one-tap rollback, and interactive CLIP `SC` scenario console.
+# 2. Run unit test suite
+JAVA_HOME=~/.jdks/temurin-21 ./gradlew :app:testDebugUnitTest --no-daemon
+
+# 3. Build debug APK (app/build/outputs/apk/debug/app-debug.apk)
+JAVA_HOME=~/.jdks/temurin-21 ./gradlew :app:assembleDebug --no-daemon
+```

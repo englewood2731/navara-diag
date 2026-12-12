@@ -568,6 +568,8 @@ fun RiskTierBadge(tier: RiskTier, modifier: Modifier = Modifier) {
             text = tier.label,
             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
             color = fg,
+            maxLines = 1,
+            softWrap = false,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
         )
     }
@@ -588,6 +590,8 @@ fun ReadOnlyBadge(readOnly: Boolean, modifier: Modifier = Modifier) {
             text = if (readOnly) "READ-ONLY" else "WRITE-ENABLED",
             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
             color = fg,
+            maxLines = 1,
+            softWrap = false,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
         )
     }
@@ -608,6 +612,8 @@ fun ReplayOnlyBadge(verifiedForLive: Boolean, modifier: Modifier = Modifier) {
             text = if (verifiedForLive) "LIVE OK" else "REPLAY_ONLY",
             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
             color = fg,
+            maxLines = 1,
+            softWrap = false,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
         )
     }
