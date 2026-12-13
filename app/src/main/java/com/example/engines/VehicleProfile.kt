@@ -40,7 +40,7 @@ data class ProfileModuleSpec(
 @Serializable
 data class Sid309TelemetryProfile(
     val confirmedActiveDpDid: String = "222542",
-    val dpProbeOrder: List<String> = listOf("222542", "222443", "222541"),
+    val dpProbeOrder: List<String> = listOf("222542", "222443"),
     val unsupportedDidsObservedLive: List<String> = listOf("223439"),
     val regenCompleteBurnThresholdPct: Double = 75.0,
     val regenStartReasons: Map<String, String> = emptyMap(),

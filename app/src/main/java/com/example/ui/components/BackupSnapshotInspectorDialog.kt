@@ -139,7 +139,7 @@ fun BackupSnapshotInspectorDialog(
                 ) {
                     Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = "CYLINDER 1–4 INJECTOR CODES (CLIP CKS + I2C + ICVA)",
+                            text = "CYLINDER 1–4 INJECTOR CODES (CLIP 8-CHAR: CKS + I2C + ICVA[0..1])",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                             color = tc.safeEmerald
                         )
@@ -150,7 +150,7 @@ fun BackupSnapshotInspectorDialog(
                             val i2cHex = payload.didValues[i2cDid]
                             val cksHex = payload.didValues[cksDid]
                             val icvaHex = payload.didValues[icvaDid]
-                            val icvaAscii = icvaHex?.let { BackupEngine.hexToAsciiSafe(it) }
+                            val icvaAscii = icvaHex?.let { "${BackupEngine.hexToAsciiSafe(it)} [$it]" }
                             val clipFull = BackupEngine.assembleClipInjectorCode(payload, cyl)
 
                             Column(
@@ -161,7 +161,7 @@ fun BackupSnapshotInspectorDialog(
                                 verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 Text(
-                                    text = "CYL $cyl  •  CLIP: ${clipFull ?: "INCOMPLETE"}",
+                                    text = "CYL $cyl  •  CLIP8: ${clipFull ?: "INCOMPLETE"}",
                                     fontFamily = JetBrainsMonoFamily,
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                     color = if (clipFull != null) tc.cyanTelemetry else tc.racingAmber

@@ -42,46 +42,27 @@ def decode_sae_dtc(code_dtc_int: int) -> str:
     return f"{prefix}{(code_dtc_int & 0x3FFF):04X}"
 
 
-def parse_verified_can_headers(ref_path: Path) -> dict[str, tuple[str, str]]:
+def parse_verified_can_headers(ref_path: Path) -> tuple[dict[str, tuple[str, str]], int]:
     """Parse canonical x60A/x60B addressing.xml 11-bit TX/RX headers from reference dump."""
     headers: dict[str, tuple[str, str]] = {}
     if ref_path.exists():
         text = ref_path.read_text(encoding="utf-8", errors="ignore")
-        # Lines look like: addr=1E | tx=748 | rx=768 ... or similar; also support table format
+        # Matches lines like:
+        #   addr=1E (dec 30)  | TX=748 (dec 1864)   | RX=768 (dec 1896)   | 4 wheels Drive
         for m in re.finditer(
-            r"addr\s*=\s*([0-9A-Fa-f]{2})\b[^\n]*?\b(7[0-9A-Fa-f]{2})\s*/\s*(7[0-9A-Fa-f]{2})\b",
+            r"addr\s*=\s*([0-9A-Fa-f]{2})\b[^\n]*?\bTX\s*=\s*(7[0-9A-Fa-f]{2})\b[^\n]*?\bRX\s*=\s*(7[0-9A-Fa-f]{2})\b",
             text,
         ):
             addr, tx, rx = m.group(1).upper(), m.group(2).upper(), m.group(3).upper()
             headers[addr] = (tx, rx)
-    # Canonical x60A/x60B addressing.xml baseline verified in docs/reference/d23_can_headers_and_alliance_ecus.txt
-    canonical = {
-        "01": ("740", "760"),
-        "06": ("790", "791"),
-        "08": ("758", "778"),
-        "09": ("7E3", "7EB"),
-        "0E": ("74E", "76E"),
-        "1B": ("7A4", "7AC"),
-        "1E": ("748", "768"),
-        "24": ("75D", "77D"),
-        "26": ("745", "765"),
-        "27": ("74D", "76D"),
-        "29": ("744", "764"),
-        "2B": ("723", "735"),
-        "2C": ("752", "772"),
-        "40": ("707", "727"),
-        "51": ("743", "763"),
-        "58": ("747", "767"),
-        "61": ("7B7", "7BA"),
-        "6E": ("7E1", "7E9"),
-        "77": ("7CA", "7DA"),
-        "78": ("746", "783"),
-        "7A": ("7E0", "7E8"),
-        "91": ("7E5", "7ED"),
-        "D3": ("7E6", "7EE"),
-    }
-    canonical.update(headers)
-    return canonical
+        if len(headers) == 0:
+            raise RuntimeError(
+                f"Failed to parse any 11-bit CAN addressing rows from {ref_path}"
+            )
+    else:
+        raise FileNotFoundError(f"Missing CAN addressing reference file: {ref_path}")
+
+    return headers, len(headers)
 
 
 def extract_pyrendata_sid309(pyren_zip: Path) -> dict[str, Any]:
@@ -202,7 +183,9 @@ def extract_v5ecu_sid309(v5_zip: Path) -> dict[str, Any]:
 
 
 def build_profile(repo_root: Path, v5_zip: Path, pyren_zip: Path, out_path: Path) -> dict[str, Any]:
-    ref_headers = parse_verified_can_headers(repo_root / "docs/reference/d23_can_headers_and_alliance_ecus.txt")
+    ref_headers, parsed_header_count = parse_verified_can_headers(
+        repo_root / "docs/reference/d23_can_headers_and_alliance_ecus.txt"
+    )
     v5_info = extract_v5ecu_sid309(v5_zip)
     clip_info = extract_pyrendata_sid309(pyren_zip)
 
@@ -225,14 +208,16 @@ def build_profile(repo_root: Path, v5_zip: Path, pyren_zip: Path, out_path: Path
         dtc_descriptions[code] = desc
     dtc_descriptions.update(chassis_dtcs)
 
-    # 17 verified x60A/x60B modules with empirical fittedOnTargetTrim from 2026-12-11 live capture
-    # Note: SID309 (7A) uses 1902AF (V5ecu.zip) with fallback 19023B (CLIP 11594) -> 1902FF.
+    # 17 verified x60A/x60B modules with empirical fittedOnTargetTrim from 2026-12-11/13 live captures.
+    # Note: Real 2017 AU D23 SID309 (2180 -> 4KE9D / 4JA00 / 1U9 / VDIAG E0 = CLIP ECU 11594)
+    # timed out on 1902AF with NO DATA in default ATST32; CLIP 11594 uses 19023B first, with
+    # 1902AF, 1902FF, and standard OBD-II Mode 03 as fallbacks.
     modules = [
         {
             "addressHex": "7A", "code": "SID309", "name": "Engine ECM (M9T 2.3 dCi)",
             "txHeader": ref_headers["7A"][0], "rxFilter": ref_headers["7A"][1],
-            "ecuFamily": "SID309", "dtcReadCmd": "1902AF",
-            "dtcReadFallbacks": ["19023B", "1902FF"],
+            "ecuFamily": "SID309", "dtcReadCmd": "19023B",
+            "dtcReadFallbacks": ["1902AF", "1902FF", "03"],
             "fittedOnTargetTrim": True, "verifiedForLive": True,
         },
         {
@@ -367,6 +352,7 @@ def build_profile(repo_root: Path, v5_zip: Path, pyren_zip: Path, out_path: Path
                 "primaryEcu": clip_info["source_ecu_primary"],
                 "secondaryEcu": clip_info["source_ecu_secondary"],
             },
+            "parsedCanHeadersCount": parsed_header_count,
             "sid309DtcReadCmds": {
                 "ddt2000": v5_info["dtc_read_cmds_ddt"],
                 "clip11594": clip_info["dtc_read_cmds_clip"],
@@ -376,7 +362,7 @@ def build_profile(repo_root: Path, v5_zip: Path, pyren_zip: Path, out_path: Path
         "modules": modules,
         "sid309Telemetry": {
             "confirmedActiveDpDid": "222542",
-            "dpProbeOrder": ["222542", "222443", "222541"],
+            "dpProbeOrder": ["222542", "222443"],
             "unsupportedDidsObservedLive": ["223439"],
             "regenCompleteBurnThresholdPct": 75.0,
             "regenStartReasons": {
@@ -393,7 +379,7 @@ def build_profile(repo_root: Path, v5_zip: Path, pyren_zip: Path, out_path: Path
             },
         },
         "sid309InjectorBackup": {
-            "clipFormulaSource": "SG0111594.p Identification\\I009..I012 (CKS + I2C + ICVA)",
+            "clipFormulaSource": "SG0111594.p Identification\\I009..I012 (8-char ASCII: CKS[2B] + I2C[4B] + ICVA[first 2B of 3B])",
             "cylinders": [
                 {"cylinder": 1, "clipIdent": "ID009", "cksDid": "FD1D", "i2cDid": "FD0D", "icvaDid": "FE61"},
                 {"cylinder": 2, "clipIdent": "ID010", "cksDid": "FD3C", "i2cDid": "FD0E", "icvaDid": "FE62"},

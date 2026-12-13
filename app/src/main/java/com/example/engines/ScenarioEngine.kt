@@ -404,25 +404,39 @@ class ScenarioEngine(
         verifiedForLive: Boolean
     ) {
         suspend fun readSid309Dtcs(): Pair<String, com.example.transport.IsoTpReassembler.ReassembledFrame?> {
-            for (cmd in listOf("1902AF", "19023B", "1902FF")) {
-                val frame = runCatching { worker.sendUds(cmd, target, expectedPrefix = "5902") }.getOrNull()
-                append(TerminalLineKind.HEX, "TX $cmd -> RX ${frame?.hex ?: "NO DATA"}")
-                if (frame != null && !frame.isNegativeResponse && frame.hex.startsWith("5902")) {
-                    return cmd to frame
+            runCatching {
+                worker.sendRaw("ATST64", target = null, priority = ElmWorker.Priority.HIGH, timeoutMs = 2000L)
+            }
+            try {
+                for (cmd in listOf("19023B", "1902AF", "1902FF", "03")) {
+                    val expected = if (cmd == "03") "43" else "5902"
+                    val frame = runCatching { worker.sendUds(cmd, target, expectedPrefix = expected) }.getOrNull()
+                    append(TerminalLineKind.HEX, "TX $cmd -> RX ${frame?.hex?.ifEmpty { "NO DATA" } ?: "NO DATA"}")
+                    if (frame != null && !frame.isNegativeResponse && frame.hex.startsWith(expected)) {
+                        return cmd to frame
+                    }
+                }
+                return "19023B" to null
+            } finally {
+                runCatching {
+                    worker.sendRaw("ATST32", target = null, priority = ElmWorker.Priority.HIGH, timeoutMs = 2000L)
                 }
             }
-            return "1902AF" to null
         }
 
         if (choice == "START") {
-            append(TerminalLineKind.INFO, "[Step 1/2] Polling verified SID309 (7E0/7E8) fault memory (1902AF / 19023B)...")
-            val (_, frame) = readSid309Dtcs()
+            append(TerminalLineKind.INFO, "[Step 1/2] Polling verified SID309 (7E0/7E8) fault memory (19023B -> 1902AF -> 03)...")
+            val (matchedCmd, frame) = readSid309Dtcs()
             if (frame == null) {
-                append(TerminalLineKind.WARN, "SID309 did not return a positive 5902 response.")
+                append(TerminalLineKind.WARN, "SID309 did not return a positive 5902 / 43 response.")
                 _state.value = _state.value.copy(running = false, completed = true, awaitingChoice = emptyList())
                 return
             }
-            val dtcs = ClipEngine.decodeUdsDtcResponse(frame.hex, "7A")
+            val dtcs = if (matchedCmd == "03") {
+                ClipEngine.decodeObdMode03Response(frame.hex, "7A")
+            } else {
+                ClipEngine.decodeUdsDtcResponse(frame.hex, "7A")
+            }
             if (dtcs.isEmpty()) {
                 append(TerminalLineKind.PASS, "No active or stored DTCs present on SID309 (7E0).")
             } else {
@@ -443,9 +457,17 @@ class ScenarioEngine(
             worker.safetyGate.validate("14FFFFFF", armToken)
             val clr = worker.sendUds("14FFFFFF", target, expectedPrefix = "54", armToken = armToken, verifiedForLive = verifiedForLive)
             append(TerminalLineKind.HEX, "TX 14FFFFFF -> RX ${clr.hex}")
-            val (_, verify) = readSid309Dtcs()
-            val remaining = if (verify != null) ClipEngine.decodeUdsDtcResponse(verify.hex, "7A") else emptyList()
-            append(TerminalLineKind.PASS, "SID309 DTC clear complete. Remaining DTCs: ${remaining.size}")
+            val (verifyCmd, verify) = readSid309Dtcs()
+            if (verify == null) {
+                append(TerminalLineKind.WARN, "Clear transmitted, but post-clear verification read failed — rescan SID309 manually.")
+            } else {
+                val remaining = if (verifyCmd == "03") {
+                    ClipEngine.decodeObdMode03Response(verify.hex, "7A")
+                } else {
+                    ClipEngine.decodeUdsDtcResponse(verify.hex, "7A")
+                }
+                append(TerminalLineKind.PASS, "SID309 DTC clear verified via $verifyCmd. Remaining DTCs: ${remaining.size}")
+            }
             _state.value = _state.value.copy(running = false, completed = true, awaitingChoice = emptyList())
         }
     }

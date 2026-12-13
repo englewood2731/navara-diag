@@ -119,9 +119,13 @@ class ClipEngine(
         COMMAND_CATALOG.filter { it.moduleAddrHex.equals(addrHex, ignoreCase = true) }
 
     /**
-     * Sweeps verified x60A / x60B vehicle modules with read-only UDS ReadDTCInformation (19 02 xx).
-     * Automatically falls back across verified masks (e.g., SID309 1902AF -> 19023B -> 1902FF)
-     * when an ECU rejects a status mask with NRC 0x12/0x31.
+     * Sweeps verified x60A / x60B vehicle modules with read-only UDS ReadDTCInformation (19 02 xx)
+     * and OBD-II Mode 03 fallback on SID309.
+     *
+     * Raises ELM327 response timeout (`ATST64` ~400 ms) for the sweep and restores `ATST32` in
+     * `finally` so slow SID309 (ECU 11594) DTC responses are not clipped at ~250 ms. On SID309 (7A),
+     * always tries every configured fallback (`19023B` -> `1902AF` -> `1902FF` -> `03`) even if an
+     * earlier mask returns `NO DATA`.
      */
     suspend fun scanAllModules(
         fittedOnly: Boolean = false,
@@ -130,45 +134,66 @@ class ClipEngine(
         val activeProfile = profileProvider()
         val modulesToScan = listModules(fittedOnly = fittedOnly)
         val results = mutableListOf<ScannedModuleResult>()
-        for (mod in modulesToScan) {
-            val start = System.currentTimeMillis()
-            val target = ElmWorker.EcuTarget(mod.txHeader, mod.rxFilter, flowControl = true)
-            val probes = (listOf(mod.dtcReadCmd) + mod.dtcReadFallbacks).distinct()
-            var matchedFrame: com.example.transport.IsoTpReassembler.ReassembledFrame? = null
 
-            for (probeCmd in probes) {
-                val frame = runCatching {
-                    worker.sendUds(
-                        command = probeCmd,
-                        target = target,
-                        expectedPrefix = "5902",
-                        priority = ElmWorker.Priority.HIGH
-                    )
-                }.getOrNull()
-                if (frame != null && !frame.isNegativeResponse && frame.hex.startsWith("5902")) {
-                    matchedFrame = frame
-                    break
+        runCatching {
+            worker.sendRaw("ATST64", target = null, priority = ElmWorker.Priority.HIGH, timeoutMs = 2000L)
+        }
+        try {
+            for (mod in modulesToScan) {
+                val start = System.currentTimeMillis()
+                val target = ElmWorker.EcuTarget(mod.txHeader, mod.rxFilter, flowControl = true)
+                val probes = (listOf(mod.dtcReadCmd) + mod.dtcReadFallbacks).distinct()
+                val isPrimaryEcm = mod.addressHex.equals("7A", ignoreCase = true)
+                var matchedFrame: com.example.transport.IsoTpReassembler.ReassembledFrame? = null
+                var matchedProbeCmd: String? = null
+
+                for (probeCmd in probes) {
+                    val isObdMode03 = probeCmd.equals("03", ignoreCase = true)
+                    val expectedPrefix = if (isObdMode03) "43" else "5902"
+                    val frame = runCatching {
+                        worker.sendUds(
+                            command = probeCmd,
+                            target = target,
+                            expectedPrefix = expectedPrefix,
+                            priority = ElmWorker.Priority.HIGH
+                        )
+                    }.getOrNull()
+                    if (frame != null && !frame.isNegativeResponse && frame.hex.startsWith(expectedPrefix)) {
+                        matchedFrame = frame
+                        matchedProbeCmd = probeCmd
+                        break
+                    }
+                    // For non-ECM modules, stop retrying alternate masks if the module did not reply at all (NO DATA / timeout)
+                    // so unfitted optional trims don't slow down full scans. For SID309 (7A), keep trying fallbacks.
+                    val noReply = frame == null || (!frame.isNegativeResponse && !frame.hex.startsWith(expectedPrefix))
+                    if (noReply && !isPrimaryEcm) {
+                        break
+                    }
                 }
-                // Stop retrying alternate masks if the module did not reply at all (NO DATA / timeout)
-                if (frame == null || (!frame.isNegativeResponse && !frame.hex.startsWith("59"))) {
-                    break
-                }
+
+                val elapsed = System.currentTimeMillis() - start
+                val responded = matchedFrame != null
+                val dtcs = if (matchedFrame != null) {
+                    if (matchedProbeCmd.equals("03", ignoreCase = true)) {
+                        decodeObdMode03Response(matchedFrame.hex, mod.addressHex, activeProfile)
+                    } else {
+                        decodeUdsDtcResponse(matchedFrame.hex, mod.addressHex, activeProfile)
+                    }
+                } else emptyList()
+
+                val result = ScannedModuleResult(
+                    spec = mod,
+                    responded = responded,
+                    dtcs = dtcs,
+                    latencyMs = elapsed
+                )
+                results += result
+                onProgress(result)
             }
-
-            val elapsed = System.currentTimeMillis() - start
-            val responded = matchedFrame != null
-            val dtcs = if (matchedFrame != null) {
-                decodeUdsDtcResponse(matchedFrame.hex, mod.addressHex, activeProfile)
-            } else emptyList()
-
-            val result = ScannedModuleResult(
-                spec = mod,
-                responded = responded,
-                dtcs = dtcs,
-                latencyMs = elapsed
-            )
-            results += result
-            onProgress(result)
+        } finally {
+            runCatching {
+                worker.sendRaw("ATST32", target = null, priority = ElmWorker.Priority.HIGH, timeoutMs = 2000L)
+            }
         }
         return results
     }
@@ -344,6 +369,63 @@ class ClipEngine(
             return results
         }
 
+        /**
+         * Decodes ISO 15031 / SAE J1979 OBD-II Mode 03 response over CAN (ISO 15765-4):
+         * `43 <count> [<DTC_HI> <DTC_LO>]...` (e.g. `4300` = 0 DTCs, `43012002` = `P2002`).
+         */
+        fun decodeObdMode03Response(
+            hex: String,
+            moduleAddrHex: String = "7A",
+            profile: VehicleProfileBundle? = VehicleProfileLoader.current()
+        ): List<DecodedDtc> {
+            val clean = hex.trim().uppercase().replace(" ", "")
+            if (!clean.startsWith("43") || clean.length < 4) return emptyList()
+
+            val countByte = clean.substring(2, 4).toIntOrNull(16) ?: return emptyList()
+            if (countByte == 0) return emptyList()
+
+            val payload = clean.substring(4)
+            val results = mutableListOf<DecodedDtc>()
+            var idx = 0
+            while (idx + 4 <= payload.length && results.size < countByte) {
+                val chunk = payload.substring(idx, idx + 4)
+                if (chunk == "0000") {
+                    idx += 4
+                    continue
+                }
+                val b0 = chunk.substring(0, 2).toInt(16)
+                val b1 = chunk.substring(2, 4).toInt(16)
+                val prefixChar = when ((b0 ushr 6) and 0x03) {
+                    0 -> 'P'
+                    1 -> 'C'
+                    2 -> 'B'
+                    else -> 'U'
+                }
+                val d1 = (b0 ushr 4) and 0x03
+                val d2 = b0 and 0x0F
+                val d3 = (b1 ushr 4) and 0x0F
+                val d4 = b1 and 0x0F
+                val code = "%c%X%X%X%X".format(prefixChar, d1, d2, d3, d4)
+
+                results += DecodedDtc(
+                    code = code,
+                    rawHex = chunk,
+                    ftb = "00",
+                    statusByte = 0x08,
+                    description = lookupDtcDescription(code, moduleAddrHex, profile),
+                    testFailed = false,
+                    testFailedThisCycle = false,
+                    pendingDtc = false,
+                    confirmedDtc = true,
+                    testNotCompletedSinceClear = false,
+                    testFailedSinceClear = true,
+                    warningIndicatorRequested = false
+                )
+                idx += 4
+            }
+            return results
+        }
+
         private fun lookupDtcDescription(
             code: String,
             moduleAddrHex: String,
@@ -410,7 +492,7 @@ class ClipEngine(
          * per-module 14FFFFFF DTC clears.
          */
         val X60B_MODULES = listOf(
-            VehicleModuleSpec("7A", "SID309", "Engine ECM (M9T 2.3 dCi)", "7E0", "7E8", "SID309", dtcReadCmd = "1902AF", dtcReadFallbacks = listOf("19023B", "1902FF"), fittedOnTargetTrim = true, verifiedForLive = true),
+            VehicleModuleSpec("7A", "SID309", "Engine ECM (M9T 2.3 dCi)", "7E0", "7E8", "SID309", dtcReadCmd = "19023B", dtcReadFallbacks = listOf("1902AF", "1902FF", "03"), fittedOnTargetTrim = true, verifiedForLive = true),
             VehicleModuleSpec("1E", "4WD", "All-Mode 4x4 Transfer Case", "748", "768", "N_H60A_4WD", dtcReadCmd = "1902FF", dtcReadFallbacks = listOf("1902AF"), fittedOnTargetTrim = true, verifiedForLive = true),
             VehicleModuleSpec("01", "ABS-VDC", "ABS / Vehicle Dynamic Control", "740", "760", "N_H60A_ABS-VDC", dtcReadCmd = "1902FF", dtcReadFallbacks = listOf("1902AF"), fittedOnTargetTrim = true, verifiedForLive = true),
             VehicleModuleSpec("1B", "DIFF_LOCK", "Rear Differential Lock", "7A4", "7AC", "N_H60A_DIFF_LOCK", dtcReadCmd = "1902FF", dtcReadFallbacks = listOf("1902AF"), fittedOnTargetTrim = true, verifiedForLive = true),

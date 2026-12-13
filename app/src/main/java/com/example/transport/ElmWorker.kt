@@ -113,7 +113,7 @@ class ElmWorker(
         priority: Priority = Priority.HIGH,
         armToken: String? = null,
         timeoutMs: Long = 3000L,
-        verifiedForLive: Boolean = true
+        verifiedForLive: Boolean = false
     ): String {
         val deferred = CompletableDeferred<String>()
         val job = WorkerJob.Execute(command, target, armToken, timeoutMs, verifiedForLive, deferred)
@@ -132,7 +132,7 @@ class ElmWorker(
         priority: Priority = Priority.HIGH,
         armToken: String? = null,
         timeoutMs: Long = 3000L,
-        verifiedForLive: Boolean = true
+        verifiedForLive: Boolean = false
     ): IsoTpReassembler.ReassembledFrame {
         val raw = sendRaw(command, target, priority, armToken, timeoutMs, verifiedForLive)
         return IsoTpReassembler.reassemble(raw, expectedPrefix)
@@ -290,14 +290,6 @@ class ElmWorker(
         val headerLabel = job.target?.txHeader ?: cachedTxHeader ?: "7E0"
         val transport = activeTransport
 
-        // 0. Hard REPLAY_ONLY guard: refuse unverified write/reset commands on live transports
-        if (!job.verifiedForLive && transport?.isLiveTransport == true) {
-            val msg = "REPLAY_ONLY command '$normalized' refused on live transport (${transport.uri})"
-            recordReplayOnlyBlock(headerLabel, normalized, msg)
-            job.result.completeExceptionally(ReplayOnlyCommandException(normalized, msg))
-            return
-        }
-
         // 1. Hard SafetyGate validation BEFORE touching transport
         try {
             safetyGate.validate(normalized, job.armToken)
@@ -311,6 +303,16 @@ class ElmWorker(
                 note = violation.message ?: "Blocked by SafetyGate"
             )
             job.result.completeExceptionally(violation)
+            return
+        }
+
+        // 2. Fail-closed REPLAY_ONLY guard: on live transports, ANY non-read command requires
+        //    an explicit verifiedForLive = true opt-in; read-only allowlisted frames are live-safe.
+        val isReadOnlyCmd = safetyGate.isReadOnlyAllowed(normalized)
+        if (!isReadOnlyCmd && !job.verifiedForLive && transport?.isLiveTransport == true) {
+            val msg = "REPLAY_ONLY command '$normalized' refused on live transport (${transport.uri})"
+            recordReplayOnlyBlock(headerLabel, normalized, msg)
+            job.result.completeExceptionally(ReplayOnlyCommandException(normalized, msg))
             return
         }
 

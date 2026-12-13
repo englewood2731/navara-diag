@@ -337,10 +337,10 @@ class DdtEngine(
             // Skip read-only VIN/injector DIDs during screen rollback unless explicitly mutated
             if (did == "F190" || did in BackupEngine.INJECTOR_DIDS) continue
 
-            val isReplayOnlyDid = did.uppercase() in BUILTIN_REPLAY_ONLY_WRITABLE_DIDS
-            if (isReplayOnlyDid && worker.isLiveTransport) {
+            // Fail-closed allowlist: no 2E DDT rollback writes are verified for live hardware yet
+            if (worker.isLiveTransport) {
                 val cmd = "2E$did$savedHex"
-                val msg = "REPLAY_ONLY: Rollback write $cmd for unverified built-in DID $did refused on live transport."
+                val msg = "REPLAY_ONLY: Rollback write $cmd for DID $did refused on live transport until live write verification."
                 worker.recordReplayOnlyBlock(payload.txHeader, cmd, msg)
                 throw com.example.transport.ReplayOnlyCommandException(cmd, msg)
             }
@@ -360,7 +360,7 @@ class DdtEngine(
                 expectedPrefix = "6E$did",
                 priority = ElmWorker.Priority.HIGH,
                 armToken = armToken,
-                verifiedForLive = !isReplayOnlyDid
+                verifiedForLive = false
             )
 
             val after = worker.sendUds(

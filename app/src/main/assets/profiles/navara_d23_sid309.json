@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAtUtc": "2026-12-12T08:43:20Z",
+  "generatedAtUtc": "2026-12-13T07:35:20Z",
   "vehicle": {
     "name": "2017 Nissan Navara D23 (AU)",
     "engineCode": "YS23 / Renault M9T 2.3L dCi",
@@ -23,6 +23,7 @@
       "primaryEcu": "11594 (INJ_NISSAN_U60_M9T / STD_B)",
       "secondaryEcu": "11638 (INJ_NISSAN_U60_M9T_UDS / UDS)"
     },
+    "parsedCanHeadersCount": 23,
     "sid309DtcReadCmds": {
       "ddt2000": [
         "1902AF"
@@ -134,10 +135,11 @@
       "txHeader": "7E0",
       "rxFilter": "7E8",
       "ecuFamily": "SID309",
-      "dtcReadCmd": "1902AF",
+      "dtcReadCmd": "19023B",
       "dtcReadFallbacks": [
-        "19023B",
-        "1902FF"
+        "1902AF",
+        "1902FF",
+        "03"
       ],
       "fittedOnTargetTrim": true,
       "verifiedForLive": true
@@ -371,8 +373,7 @@
     "confirmedActiveDpDid": "222542",
     "dpProbeOrder": [
       "222542",
-      "222443",
-      "222541"
+      "222443"
     ],
     "unsupportedDidsObservedLive": [
       "223439"
@@ -392,7 +393,7 @@
     }
   },
   "sid309InjectorBackup": {
-    "clipFormulaSource": "SG0111594.p Identification\\I009..I012 (CKS + I2C + ICVA)",
+    "clipFormulaSource": "SG0111594.p Identification\\I009..I012 (8-char ASCII: CKS[2B] + I2C[4B] + ICVA[first 2B of 3B])",
     "cylinders": [
       {
         "cylinder": 1,

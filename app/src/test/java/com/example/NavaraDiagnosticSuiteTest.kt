@@ -1038,8 +1038,9 @@ class NavaraDiagnosticSuiteTest {
         assertTrue("Factory CLIP 11594+11638 DTC table must contain >= 300 entries", bundle.dtcDescriptions.size >= 300)
 
         val sid = bundle.modules.first { it.addressHex == "7A" }
-        assertEquals("1902AF", sid.dtcReadCmd)
-        assertTrue("19023B" in sid.dtcReadFallbacks)
+        assertEquals("19023B", sid.dtcReadCmd)
+        assertTrue("1902AF" in sid.dtcReadFallbacks)
+        assertTrue("03" in sid.dtcReadFallbacks)
 
         // Verify factory CLIP English DTC decoding & 1B:P18CD chassis DTC
         val dtcP0115 = ClipEngine.decodeUdsDtcResponse("59020901150008", "7A", bundle).first()
@@ -1089,7 +1090,9 @@ class NavaraDiagnosticSuiteTest {
     fun liveFixes_wireBuffer2000_slowTierVoltageRefresh_andClipInjectorAssembly() = runBlocking {
         assertEquals(2000, ElmWorker.DEFAULT_MAX_WIRE_EVENTS)
 
-        // Verify BackupEngine assembles CLIP ID009-ID012 order: CKS + I2C + ICVA
+        // Verify BackupEngine assembles exact 8-char CLIP ID009-ID012 order:
+        // CKS (2B) + I2C (4B) + first 2B of ICVA (_22FE61_OCTETS_4_TO_5),
+        // while preserving all 3 raw bytes of 22FE61..FE64 verbatim in didValues.
         val payload = BackupPayload(
             ecuName = "SID309",
             txHeader = "7E0",
@@ -1098,13 +1101,21 @@ class NavaraDiagnosticSuiteTest {
             reason = "Unit test",
             timestampMs = 0L,
             didValues = mapOf(
-                "FD1D" to "3132",         // ASCII "12"
-                "FD0D" to "41424344",     // ASCII "ABCD"
-                "FE61" to "413130"        // ASCII "A10"
+                "FD1D" to "3132",         // ASCII "12" (2 bytes)
+                "FD0D" to "41424344",     // ASCII "ABCD" (4 bytes)
+                "FE61" to "413130"        // ASCII "A10" (3 raw bytes preserved; CLIP uses first 2 bytes "A1")
             )
         )
-        assertEquals("12ABCDA10", BackupEngine.assembleClipInjectorCode(payload, 1))
+        assertEquals("413130", payload.didValues["FE61"])
+        assertEquals("12ABCDA1", BackupEngine.assembleClipInjectorCode(payload, 1))
+        assertEquals(8, BackupEngine.assembleClipInjectorCode(payload, 1)!!.length)
         assertNull(BackupEngine.assembleClipInjectorCode(payload, 2))
+
+        // Non-ASCII raw bytes must return null instead of a bogus >8-char raw hex mashup
+        val nonAsciiPayload = payload.copy(
+            didValues = mapOf("FD1D" to "A1B2", "FD0D" to "11223344", "FE61" to "413130")
+        )
+        assertNull(BackupEngine.assembleClipInjectorCode(nonAsciiPayload, 1))
 
         // Verify Slow-Tier telemetry refreshes battery voltage from ATRV
         val backingReplay = ReplayTransport(enableDynamicDrift = false).apply { deterministicFixtureMode = true }
@@ -1131,6 +1142,204 @@ class NavaraDiagnosticSuiteTest {
             val telemetry = TelemetryEngine(worker = worker, scope = scope)
             telemetry.pollSingleSample(includeSlowTier = true)
             assertEquals("14.2V", worker.connectionState.value.batteryVoltage)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun securityBackports_failClosedElmWorker_replayToLiveWipe_8CharReplayBackup_andProfileRegex() = runBlocking {
+        // 1. Verify regenerated profile parsed all 23 CAN headers from addressing.xml reference & excludes 222541
+        val profileFile = listOf(
+            java.io.File("src/main/assets/profiles/navara_d23_sid309.json"),
+            java.io.File("app/src/main/assets/profiles/navara_d23_sid309.json")
+        ).first { it.exists() }
+        val rawProfile = profileFile.readText(Charsets.UTF_8)
+        assertTrue(
+            "build_profile.py must parse 23 CAN headers directly from reference doc",
+            rawProfile.contains("\"parsedCanHeadersCount\": 23")
+        )
+        val bundle = VehicleProfileLoader.parseJson(rawProfile)
+        assertEquals(listOf("222542", "222443"), bundle.sid309Telemetry.dpProbeOrder)
+        assertEquals(23, bundle.verifiedCanHeaders.size)
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val gate = SafetyGate()
+            val worker = ElmWorker(safetyGate = gate, scope = scope)
+            val replay = ReplayTransport(enableDynamicDrift = false).apply { deterministicFixtureMode = true }
+            worker.connect(replay)
+
+            // 2. Replay SID309 backup preserves all 3 raw bytes on FE61..FE64 AND assembles exact 8-char CLIP codes
+            val store = InMemoryBackupSnapshotStore()
+            val backupEngine = BackupEngine(worker, store)
+            val replaySnap = backupEngine.snapshotTarget("SID309", ElmWorker.EcuTarget("7E0", "7E8"), "Backport test")
+            val replayPayload = backupEngine.parsePayload(replaySnap)
+            listOf("FE61", "FE62", "FE63", "FE64").forEach { icvaDid ->
+                assertEquals("3 raw bytes (6 hex chars) must be preserved for $icvaDid", 6, replayPayload.didValues[icvaDid]?.length)
+            }
+            for (cyl in 1..4) {
+                val clip8 = BackupEngine.assembleClipInjectorCode(replayPayload, cyl)
+                assertNotNull("Cyl $cyl CLIP8 code must assemble", clip8)
+                assertEquals("Cyl $cyl CLIP code must be exactly 8 chars", 8, clip8!!.length)
+            }
+
+            // 3. Replay-to-Live state wipe clears cached 10-slot DPF forensics & telemetry
+            val telemetry = TelemetryEngine(worker = worker, scope = scope)
+            val forensics = telemetry.readDpfForensicsSnapshot()
+            assertEquals(10, forensics.historySlots.size)
+            assertNotNull(telemetry.state.value.dpfForensics)
+
+            telemetry.resetSessionState()
+            assertNull("DPF forensics must be wiped on transport reset", telemetry.state.value.dpfForensics)
+            assertTrue("Chart history must be wiped on transport reset", telemetry.state.value.chartHistory.isEmpty())
+            assertEquals(0.0, telemetry.state.value.latest.sootMassG, 0.001)
+            assertFalse(telemetry.state.value.isPolling)
+
+            // 4. Fail-closed ElmWorker default (verifiedForLive = false) blocks non-read live calls if caller omits flag
+            val transmittedLive = mutableListOf<String>()
+            val backing = ReplayTransport(enableDynamicDrift = false).apply { deterministicFixtureMode = true }
+            val liveTransport = object : ElmTransport {
+                override val uri: String = "bt://8C:DE:52:DB:8B:28"
+                override val label: String = "VEEPEAK Live"
+                override val isConnected: Boolean get() = backing.isConnected
+                override suspend fun connect() = backing.connect()
+                override suspend fun disconnect() = backing.disconnect()
+                override suspend fun sendCommand(command: String, timeoutMs: Long): String {
+                    transmittedLive.add(command.trim().uppercase())
+                    return backing.sendCommand(command, timeoutMs)
+                }
+            }
+            worker.connect(liveTransport)
+            val armed = gate.arm(120)
+            transmittedLive.clear()
+
+            // Read-only allowlisted frames still work seamlessly live without explicit verifiedForLive=true
+            val liveRead = worker.sendUds("22242C", ElmWorker.EcuTarget("7E0", "7E8"))
+            assertTrue(liveRead.hex.startsWith("62242C"))
+
+            // Non-read frames WITHOUT explicit verifiedForLive=true MUST fail closed on live transport
+            try {
+                worker.sendRaw("310D00", ElmWorker.EcuTarget("7E0", "7E8"), armToken = armed.armToken)
+                fail("ElmWorker must fail closed on live transport when verifiedForLive is omitted")
+            } catch (_: ReplayOnlyCommandException) {
+                assertFalse("310D00" in transmittedLive)
+            }
+
+            try {
+                worker.sendUds("2E24970000", ElmWorker.EcuTarget("7E0", "7E8"), armToken = armed.armToken)
+                fail("ElmWorker.sendUds must fail closed on live transport when verifiedForLive is omitted")
+            } catch (_: ReplayOnlyCommandException) {
+                assertFalse("2E24970000" in transmittedLive)
+            }
+
+            // DDT rollback on live transport also fails closed even for an unknown/unlisted DID
+            val ddtEngine = DdtEngine(worker, backupEngine)
+            val customSnap = com.example.data.BackupSnapshotEntity(
+                id = 99L,
+                timestampMs = 0L,
+                ecuName = "SID309",
+                ecuHeader = "7E0",
+                snapshotType = BackupEngine.SNAPSHOT_TYPE_DDT_ROLLBACK,
+                screenName = "Unknown",
+                reason = "Fail-closed test",
+                payloadJson = """{"ecuName":"SID309","txHeader":"7E0","rxFilter":"7E8","screenName":"Unknown","reason":"test","timestampMs":0,"didValues":{"9999":"1234"}}""",
+                didCount = 1
+            )
+            try {
+                ddtEngine.rollbackSnapshot(customSnap, armed.armToken)
+                fail("DdtEngine.rollbackSnapshot must fail closed on live transport for unlisted DIDs")
+            } catch (_: ReplayOnlyCommandException) {
+                assertFalse(transmittedLive.any { it.startsWith("2E9999") })
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun ecu11594LiveHardware_19023bAndMode03Fallback_atst64_and0x00IcvaGoldenBackup() = runBlocking {
+        // 1. Verify real 2026-12-13 ECU 11594 live snapshot (2180 present, F187 unsupported 7F2212,
+        //    F190 all zeros, FE61..FE64 trailing 0x00 NUL pad byte) validates as COMPLETE golden backup
+        //    and produces exact 8-character CLIP codes.
+        val realLivePayload = BackupPayload(
+            ecuName = "SID309",
+            txHeader = "7E0",
+            rxFilter = "7E8",
+            screenName = "SID309 Injector & Ident Snapshot",
+            reason = "Manual READ_ONLY SID309 Injector Backup",
+            timestampMs = 1797107888171L,
+            didValues = mapOf(
+                "2180" to "344B453944E0315539344A41303000886100041001010188",
+                "F190" to "00000000000000000000000000000000000000",
+                "FD1D" to "3848",
+                "FD0D" to "37433642",
+                "FE61" to "4A4600",
+                "FD3C" to "3855",
+                "FD0E" to "524C4646",
+                "FE62" to "433900",
+                "FD3D" to "4130",
+                "FD0F" to "47444345",
+                "FE63" to "4A4700",
+                "FD3E" to "3843",
+                "FD10" to "47474547",
+                "FE64" to "433900"
+            ),
+            isPartial = false,
+            captureSource = BackupEngine.SOURCE_LIVE
+        )
+
+        assertEquals("8H7C6BJF", BackupEngine.assembleClipInjectorCode(realLivePayload, 1))
+        assertEquals("8URLFFC9", BackupEngine.assembleClipInjectorCode(realLivePayload, 2))
+        assertEquals("A0GDCEJG", BackupEngine.assembleClipInjectorCode(realLivePayload, 3))
+        assertEquals("8CGGEGC9", BackupEngine.assembleClipInjectorCode(realLivePayload, 4))
+        assertTrue(BackupEngine.isCompleteGoldenInjectorBackup(realLivePayload, requireLiveSource = true))
+        assertFalse(BackupEngine.isCompleteGoldenInjectorBackup(realLivePayload.copy(captureSource = BackupEngine.SOURCE_REPLAY), requireLiveSource = true))
+        assertTrue(BackupEngine.decodeIdentSummary(realLivePayload).contains("Part 4KE9D"))
+        assertTrue(BackupEngine.decodeIdentSummary(realLivePayload).contains("HW 4JA00"))
+        assertTrue(BackupEngine.decodeVinAscii(realLivePayload).contains("Unprogrammed"))
+
+        // 2. Verify ClipEngine raises ATST64 during scan, restores ATST32 afterward, does NOT break
+        //    on SID309 NO DATA, and falls back all the way to OBD-II Mode 03 when 1902xx return NO DATA.
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val gate = SafetyGate()
+            val worker = ElmWorker(safetyGate = gate, scope = scope)
+            val txLog = mutableListOf<String>()
+            val backing = ReplayTransport(enableDynamicDrift = false).apply { deterministicFixtureMode = true }
+            var activeHeader = "7E0"
+            val mode03OnlySid309 = object : ElmTransport {
+                override val uri: String = "bt://8C:DE:52:DB:8B:28"
+                override val label: String = "VEEPEAK Live Sim"
+                override val isConnected: Boolean get() = backing.isConnected
+                override suspend fun connect() = backing.connect()
+                override suspend fun disconnect() = backing.disconnect()
+                override suspend fun sendCommand(command: String, timeoutMs: Long): String {
+                    val norm = command.trim().uppercase()
+                    txLog += norm
+                    if (norm.startsWith("ATSH")) activeHeader = norm.removePrefix("ATSH")
+                    if (activeHeader == "7E0" && norm.startsWith("1902")) {
+                        return "NO DATA\r\r>"
+                    }
+                    if (activeHeader == "7E0" && norm == "03") {
+                        return "43012002\r\r>"
+                    }
+                    return backing.sendCommand(command, timeoutMs)
+                }
+            }
+            worker.connect(mode03OnlySid309)
+            txLog.clear()
+
+            val clipEngine = ClipEngine(worker, BackupEngine(worker, InMemoryBackupSnapshotStore()))
+            val scan = clipEngine.scanAllModules(fittedOnly = true)
+            val sid = scan.first { it.spec.addressHex == "7A" }
+            assertTrue("SID309 must recover online via Mode 03 when 1902xx return NO DATA", sid.responded)
+            assertEquals("P2002", sid.dtcs.first().code)
+            assertTrue("ATST64" in txLog)
+            assertTrue("ATST32" in txLog)
+            assertTrue("19023B" in txLog)
+            assertTrue("1902AF" in txLog)
+            assertTrue("03" in txLog)
         } finally {
             scope.cancel()
         }

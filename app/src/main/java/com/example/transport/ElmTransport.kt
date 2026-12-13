@@ -92,19 +92,21 @@ class ReplayTransport(
         "255F" to "00",   // Statemachine manual mode boolean
         "242C" to "0220", // Read-only DPF Soot mass (5.44 g)
         "2558" to "0156", // Distance since last regen (342 km)
-        // Real SID309 I2C / ICVA DID identifiers from d23_deep_routines.txt (Replay fixture values)
-        "FD0D" to "11223344", // Factory I2C data cyl 1 (4 bytes)
-        "FD0E" to "22334455", // Factory I2C data cyl 2 (4 bytes)
-        "FD0F" to "33445566", // Factory I2C data cyl 3 (4 bytes)
-        "FD10" to "44556677", // Factory I2C data cyl 4 (4 bytes)
-        "FD1D" to "A1B2",     // Factory I2C CKS cyl 1 (2 bytes)
-        "FD3C" to "B2C3",     // Factory I2C CKS cyl 2 (2 bytes)
-        "FD3D" to "C3D4",     // Factory I2C CKS cyl 3 (2 bytes)
-        "FD3E" to "D4E5",     // Factory I2C CKS cyl 4 (2 bytes)
-        "FE61" to "413130",   // Factory ICVA 0km ASCII cyl 1 "A10" (3 bytes)
-        "FE62" to "423230",   // Factory ICVA 0km ASCII cyl 2 "B20" (3 bytes)
-        "FE63" to "433330",   // Factory ICVA 0km ASCII cyl 3 "C30" (3 bytes)
-        "FE64" to "443430",   // Factory ICVA 0km ASCII cyl 4 "D40" (3 bytes)
+        // Real SID309 I2C / ICVA DID identifiers from SG0111594.p & scen_ecri_calinj5_11594.xml
+        // Valid 8-char Continental piezo ASCII alphabet (0-9, A-Z excl. I/O/Q/V): CKS(2) + I2C(4) + ICVA[0..1](2),
+        // with full 3 raw bytes preserved on FE61..FE64 (3rd byte 0x30 '0' per V5ecu.zip default).
+        "FD0D" to "41424344", // Factory I2C data cyl 1 ASCII "ABCD" (4 bytes)
+        "FD0E" to "45464748", // Factory I2C data cyl 2 ASCII "EFGH" (4 bytes)
+        "FD0F" to "4A4B4C4D", // Factory I2C data cyl 3 ASCII "JKLM" (4 bytes)
+        "FD10" to "4E505253", // Factory I2C data cyl 4 ASCII "NPRS" (4 bytes)
+        "FD1D" to "3132",     // Factory I2C CKS cyl 1 ASCII "12" (2 bytes)
+        "FD3C" to "3334",     // Factory I2C CKS cyl 2 ASCII "34" (2 bytes)
+        "FD3D" to "3536",     // Factory I2C CKS cyl 3 ASCII "56" (2 bytes)
+        "FD3E" to "3738",     // Factory I2C CKS cyl 4 ASCII "78" (2 bytes)
+        "FE61" to "413130",   // Factory ICVA 0km ASCII cyl 1 "A10" (3 raw bytes; CLIP ID009 uses "A1")
+        "FE62" to "423230",   // Factory ICVA 0km ASCII cyl 2 "B20" (3 raw bytes; CLIP ID010 uses "B2")
+        "FE63" to "433330",   // Factory ICVA 0km ASCII cyl 3 "C30" (3 raw bytes; CLIP ID011 uses "C3")
+        "FE64" to "443430",   // Factory ICVA 0km ASCII cyl 4 "D40" (3 raw bytes; CLIP ID012 uses "D4")
         "F187" to "3233373130344A4D3041", // Part Number "237104JM0A"
         "F190" to "4D4E5443424E44323341303031323334353132" // Sample Navara D23 VIN + 2-byte CRC
     )
@@ -248,6 +250,11 @@ class ReplayTransport(
         }
         if (cmd == "0105") {
             return "4105%02X\r\r>".format(88 + 40)
+        }
+        if (cmd == "03") {
+            val dtcs = moduleDtcs["7E0"].orEmpty().map { it.take(4) }
+            return if (dtcs.isEmpty()) "4300\r\r>"
+            else "43%02X%s\r\r>".format(dtcs.size, dtcs.joinToString(""))
         }
 
         if (cmd == "2180") {

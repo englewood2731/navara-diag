@@ -24,7 +24,9 @@ data class BackupPayload(
     val didValues: Map<String, String>, // DID/Service ("2180" or 4-hex DID) -> raw data bytes hex
     val injectorCodesAscii: Map<String, String> = emptyMap(),
     val isPartial: Boolean = false,
-    val missingDids: List<String> = emptyList()
+    val missingDids: List<String> = emptyList(),
+    val captureSource: String = "UNKNOWN", // "LIVE", "REPLAY", or "UNKNOWN"
+    val transportUri: String = ""
 )
 
 /**
@@ -161,7 +163,9 @@ class BackupEngine(
             didValues = captured,
             injectorCodesAscii = injectorCodes,
             isPartial = isPartial,
-            missingDids = missingInjectors
+            missingDids = missingInjectors,
+            captureSource = if (worker.isLiveTransport) SOURCE_LIVE else SOURCE_REPLAY,
+            transportUri = worker.connectionState.value.uri
         )
 
         val entity = BackupSnapshotEntity(
@@ -248,7 +252,9 @@ class BackupEngine(
             didValues = captured,
             injectorCodesAscii = injectorCodes,
             isPartial = missingInjectors.isNotEmpty(),
-            missingDids = missingInjectors
+            missingDids = missingInjectors,
+            captureSource = if (worker.isLiveTransport) SOURCE_LIVE else SOURCE_REPLAY,
+            transportUri = worker.connectionState.value.uri
         )
         val entity = BackupSnapshotEntity(
             timestampMs = now,
@@ -286,7 +292,9 @@ class BackupEngine(
             appendLine("Timestamp  : ${fmt.format(Date(payload.timestampMs))}")
             appendLine("ECU        : ${payload.ecuName} (CAN ${payload.txHeader} -> ${payload.rxFilter})")
             appendLine("Type       : ${entity.snapshotType}")
+            appendLine("Source     : ${payload.captureSource}")
             appendLine("Status     : $status")
+            appendLine("Golden 11594: ${if (isCompleteGoldenInjectorBackup(payload)) "VERIFIED COMPLETE (12/12 + 2180)" else "NOT GOLDEN"}")
             appendLine("Screen     : ${payload.screenName}")
             appendLine("Reason     : ${payload.reason}")
             appendLine("DIDs Saved : ${payload.didValues.size}")
@@ -296,7 +304,7 @@ class BackupEngine(
             appendLine("Part Number (F187) : ${decodePartNumberAscii(payload)}")
             appendLine("Ident (2180)       : ${decodeIdentSummary(payload)}")
             appendLine()
-            appendLine("--- SID309 INJECTOR CALIBRATION CODES (CYL 1–4, CLIP ID009–ID012 ORDER: CKS+I2C+ICVA) ---")
+            appendLine("--- SID309 INJECTOR CALIBRATION CODES (CYL 1–4, CLIP ID009–ID012 8-CHAR: CKS+I2C+ICVA[0..1]) ---")
             for (cyl in 1..4) {
                 val i2cDid = INJECTOR_I2C_DATA_DIDS[cyl - 1]
                 val cksDid = INJECTOR_I2C_CKS_DIDS[cyl - 1]
@@ -306,7 +314,7 @@ class BackupEngine(
                 val icvaRaw = payload.didValues[icvaDid]
                 val icvaAscii = icvaRaw?.let { "${hexToAsciiSafe(it)} [$it]" } ?: "MISSING"
                 val fullClip = assembleClipInjectorCode(payload, cyl) ?: "INCOMPLETE"
-                appendLine("Cyl $cyl | CLIP=$fullClip | CKS($cksDid)=$cksVal | I2C($i2cDid)=$i2cVal | ICVA($icvaDid)=$icvaAscii")
+                appendLine("Cyl $cyl | CLIP8=$fullClip | CKS($cksDid)=$cksVal | I2C($i2cDid)=$i2cVal | ICVA($icvaDid)=$icvaAscii")
             }
             if (payload.missingDids.isNotEmpty()) {
                 appendLine()
@@ -325,6 +333,10 @@ class BackupEngine(
         const val SNAPSHOT_TYPE_INJECTOR = "INJECTOR_BACKUP"
         const val SNAPSHOT_TYPE_INJECTOR_PARTIAL = "INJECTOR_BACKUP_PARTIAL"
         const val SNAPSHOT_TYPE_DDT_ROLLBACK = "DDT_ROLLBACK"
+
+        const val SOURCE_LIVE = "LIVE"
+        const val SOURCE_REPLAY = "REPLAY"
+        const val SOURCE_UNKNOWN = "UNKNOWN"
 
         /**
          * Confirmed against SID309_87_700_88_820_V01 (d23_can_headers_and_alliance_ecus.txt §2):
@@ -363,6 +375,9 @@ class BackupEngine(
 
         fun decodeVinAscii(payload: BackupPayload): String {
             val raw = payload.didValues["F190"] ?: return "—"
+            if (raw.isNotEmpty() && raw.all { it == '0' }) {
+                return "— (Unprogrammed 0x00 on ECU 11594)"
+            }
             // Standard VIN is 17 ASCII chars (34 hex chars); SID309 F190 appends 2-byte CRC
             val vinHex = if (raw.length >= 34) raw.substring(0, 34) else raw
             val decoded = hexToAsciiSafe(vinHex)
@@ -370,26 +385,101 @@ class BackupEngine(
         }
 
         fun decodePartNumberAscii(payload: BackupPayload): String {
-            val raw = payload.didValues["F187"] ?: return "—"
+            val raw = payload.didValues["F187"] ?: return "— (Use 2180 on ECU 11594)"
             return hexToAsciiSafe(raw)
         }
 
         fun decodeIdentSummary(payload: BackupPayload): String {
             val raw = payload.didValues["2180"] ?: return "—"
+            // Real SID309 ECU 11594 2180 layout (24 bytes after 6180):
+            // bytes 0..4 (hex 0..10): Nissan Part (e.g. 4KE9D), byte 5 (10..12): VDIAG (E0),
+            // bytes 6..8 (12..18): Supplier (1U9), bytes 9..13 (18..28): Hardware (4JA00)
+            if (raw.length >= 28) {
+                val part = hexToStrictAscii(raw.substring(0, 10), 5)
+                val vdiag = raw.substring(10, 12)
+                val supplier = hexToStrictAscii(raw.substring(12, 18), 3)
+                val hw = hexToStrictAscii(raw.substring(18, 28), 5)
+                if (part != null && supplier != null && hw != null) {
+                    return "Part $part • HW $hw • Sup $supplier • VDIAG $vdiag [$raw]"
+                }
+            }
             val ascii = hexToAsciiSafe(raw)
             return if (ascii != raw && ascii.length >= 4) "$ascii [$raw]" else raw
         }
 
         /**
-         * Assembles the official Renault CLIP v247 (SG0111594.p Identification\I009..I012)
-         * piezo injector code order: `CKS + I2C + ICVA` per cylinder (1..4).
+         * Validates a single raw injector DID value captured from SID309 (ECU 11594):
+         * - CKS (`FD1D`/`FD3C`/`FD3D`/`FD3E`): 2 printable ASCII bytes (4 hex chars)
+         * - I2C (`FD0D`..`FD10`): 4 printable ASCII bytes (8 hex chars)
+         * - ICVA (`FE61`..`FE64`): 3 raw bytes (6 hex chars) where bytes 0..1 are printable ASCII
+         *   (`_22FE61_OCTETS_4_TO_5`) and byte 2 is either `0x00` (real live ECU 11594 NUL pad per
+         *   `scen_ecri_calinj5_11594.xml` `UserInputAddByte="00"`) or printable ASCII (`0x30`).
+         */
+        fun isValidInjectorDidHex(did: String, rawHex: String?): Boolean {
+            val hex = rawHex?.trim()?.uppercase() ?: return false
+            return when (did.uppercase()) {
+                in INJECTOR_I2C_CKS_DIDS -> hex.length == 4 && hexToStrictAscii(hex, 2) != null
+                in INJECTOR_I2C_DATA_DIDS -> hex.length == 8 && hexToStrictAscii(hex, 4) != null
+                in INJECTOR_ICVA_ASCII_DIDS -> {
+                    if (hex.length != 6) return false
+                    if (hexToStrictAscii(hex, 2) == null) return false
+                    val b2 = hex.substring(4, 6).toIntOrNull(16) ?: return false
+                    b2 == 0x00 || b2 in 32..126
+                }
+                else -> false
+            }
+        }
+
+        /**
+         * Returns true when [payload] contains a complete, hardware-verified SID309 ECU 11594
+         * injector backup anchored to `2180` ECU identity (since real 2017 AU D23 ECU 11594
+         * returns `7F2212` for `22F187` and all-zeros for `22F190`) and all 12 valid injector DIDs
+         * (including trailing `0x00` on `22FE61..FE64`).
+         */
+        fun isCompleteGoldenInjectorBackup(payload: BackupPayload, requireLiveSource: Boolean = false): Boolean {
+            if (!payload.txHeader.equals("7E0", ignoreCase = true)) return false
+            if (payload.isPartial) return false
+            if (requireLiveSource && payload.captureSource != SOURCE_LIVE) return false
+            val ident2180 = payload.didValues["2180"]
+            if (ident2180.isNullOrBlank() || ident2180.length < 16) return false
+            if (INJECTOR_DIDS.any { !isValidInjectorDidHex(it, payload.didValues[it]) }) return false
+            return (1..4).all { assembleClipInjectorCode(payload, it)?.length == 8 }
+        }
+
+        /**
+         * Decodes exactly [expectedBytes] printable ASCII bytes from [hex], returning null if
+         * truncated or containing non-printable bytes.
+         */
+        fun hexToStrictAscii(hex: String, expectedBytes: Int): String? {
+            val requiredHexChars = expectedBytes * 2
+            if (hex.length < requiredHexChars) return null
+            val sb = StringBuilder(expectedBytes)
+            for (i in 0 until requiredHexChars step 2) {
+                val code = hex.substring(i, i + 2).toIntOrNull(16) ?: return null
+                if (code !in 32..126) return null
+                sb.append(code.toChar())
+            }
+            return sb.toString()
+        }
+
+        /**
+         * Assembles the official 8-character Renault CLIP v247 (`SG0111594.p` `Identification\I009..I012`
+         * & `scen_ecri_calinj5_11594.xml`) piezo injector code:
+         * - `CKS` (`FD1D`/`FD3C`/`FD3D`/`FD3E`): 2 bytes (2 ASCII chars)
+         * - `I2C` (`FD0D`..`FD10`): 4 bytes (4 ASCII chars)
+         * - `ICVA` (`FE61`..`FE64`): first 2 bytes (`_22FE61_OCTETS_4_TO_5`, 2 ASCII chars)
+         *
+         * All 3 raw bytes of `22FE61..22FE64` remain preserved verbatim inside [BackupPayload.didValues].
          */
         fun assembleClipInjectorCode(payload: BackupPayload, cylinder: Int): String? {
             if (cylinder !in 1..4) return null
-            val cks = payload.didValues[INJECTOR_I2C_CKS_DIDS[cylinder - 1]] ?: return null
-            val i2c = payload.didValues[INJECTOR_I2C_DATA_DIDS[cylinder - 1]] ?: return null
-            val icva = payload.didValues[INJECTOR_ICVA_ASCII_DIDS[cylinder - 1]] ?: return null
-            return "${hexToAsciiSafe(cks)}${hexToAsciiSafe(i2c)}${hexToAsciiSafe(icva)}"
+            val cksHex = payload.didValues[INJECTOR_I2C_CKS_DIDS[cylinder - 1]] ?: return null
+            val i2cHex = payload.didValues[INJECTOR_I2C_DATA_DIDS[cylinder - 1]] ?: return null
+            val icvaHex = payload.didValues[INJECTOR_ICVA_ASCII_DIDS[cylinder - 1]] ?: return null
+            val cksAscii = hexToStrictAscii(cksHex, 2) ?: return null
+            val i2cAscii = hexToStrictAscii(i2cHex, 4) ?: return null
+            val icvaAscii = hexToStrictAscii(icvaHex, 2) ?: return null
+            return "$cksAscii$i2cAscii$icvaAscii"
         }
     }
 }

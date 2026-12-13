@@ -131,11 +131,12 @@ class TelemetryEngine(
     }
 
     /**
-     * Auto-probes live differential pressure DID in priority order: 222542 -> 222443 -> 222541.
+     * Auto-probes live differential pressure DID in priority order: 222542 -> 222443.
+     * Note: 222541 is upstream relative pressure in V5ecu.zip (not differential pressure) and is excluded.
      */
     suspend fun probeDifferentialPressureDid(): String {
         val target = ElmWorker.EcuTarget("7E0", "7E8", flowControl = true)
-        val candidates = listOf("222542", "222443", "222541")
+        val candidates = listOf("222542", "222443")
         for (cmd in candidates) {
             val did = cmd.substring(2)
             val resp = runCatching {
@@ -188,6 +189,25 @@ class TelemetryEngine(
             stopCsvRecording()
         }
         _state.value = _state.value.copy(isPolling = false)
+    }
+
+    /**
+     * Clears cached telemetry samples, chart history, slow-tier cache, and 10-slot DPF forensics
+     * when switching transports (e.g. Replay -> Live) or disconnecting so simulated data can never
+     * masquerade as live vehicle telemetry.
+     */
+    fun resetSessionState() {
+        stopPolling()
+        pollTickCounter = 0
+        lastSlowSample = null
+        _state.value = _state.value.copy(
+            isPolling = false,
+            activeDpDid = "222542",
+            latest = TelemetrySample(),
+            chartHistory = emptyList(),
+            dpfForensics = null,
+            isLoadingForensics = false
+        )
     }
 
     fun startCsvRecording() {

@@ -275,9 +275,29 @@ class DiagnosticViewModel(application: Application) : AndroidViewModel(applicati
 
     // ---- Connection & SafetyGate ----
 
+    /**
+     * Clears transient Replay/live session state (telemetry, DPF 10-regen history, module scan
+     * results, and decoded DDT fields) across transport switches or disconnects so simulated data
+     * never leaks into a live session.
+     */
+    private fun resetTransientTransportState() {
+        telemetryEngine.resetSessionState()
+        _modulesState.value = _modulesState.value.copy(
+            scannedModules = emptyList(),
+            activeDryRun = null,
+            lastExecutionResult = null
+        )
+        _ddtState.value = _ddtState.value.copy(
+            decodedFields = emptyList(),
+            activeWriteDryRun = null,
+            lastDiffEntries = emptyList(),
+            lastDiffTitle = ""
+        )
+    }
+
     fun connectReplay() {
         viewModelScope.launch {
-            telemetryEngine.stopPolling()
+            resetTransientTransportState()
             runCatching {
                 worker.connect(ReplayTransport("replay://default"))
                 telemetryEngine.startPolling()
@@ -293,7 +313,7 @@ class DiagnosticViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
         viewModelScope.launch {
-            telemetryEngine.stopPolling()
+            resetTransientTransportState()
             runCatching {
                 worker.connect(TcpTransport(cleanHost, port))
                 saveLastAdapter(LastAdapterConfig("TCP", "TCP $cleanHost:$port", cleanHost, port))
@@ -308,7 +328,7 @@ class DiagnosticViewModel(application: Application) : AndroidViewModel(applicati
     fun connectBle(address: String, name: String) {
         stopBleScan()
         viewModelScope.launch {
-            telemetryEngine.stopPolling()
+            resetTransientTransportState()
             runCatching {
                 worker.connect(BleTransport(getApplication(), address, name))
                 saveLastAdapter(LastAdapterConfig("BLE", name, address))
@@ -323,7 +343,7 @@ class DiagnosticViewModel(application: Application) : AndroidViewModel(applicati
     fun connectBluetoothClassic(address: String, name: String) {
         stopBleScan()
         viewModelScope.launch {
-            telemetryEngine.stopPolling()
+            resetTransientTransportState()
             runCatching {
                 worker.connect(BluetoothClassicTransport(getApplication(), address, name))
                 saveLastAdapter(LastAdapterConfig("BT_CLASSIC", name, address))
@@ -379,7 +399,7 @@ class DiagnosticViewModel(application: Application) : AndroidViewModel(applicati
 
     fun disconnect() {
         viewModelScope.launch {
-            telemetryEngine.stopPolling()
+            resetTransientTransportState()
             worker.disconnect("Operator disconnected")
             postMessage("Disconnected — SafetyGate relocked READ_ONLY")
         }
@@ -534,29 +554,39 @@ class DiagnosticViewModel(application: Application) : AndroidViewModel(applicati
     fun scanAllX60bModules() {
         val fittedOnly = _modulesState.value.scanFittedOnly
         viewModelScope.launch {
-            _modulesState.value = _modulesState.value.copy(isScanning = true, scannedModules = emptyList())
-            runCatching {
-                val collected = mutableListOf<ScannedModuleResult>()
-                val all = clipEngine.scanAllModules(fittedOnly = fittedOnly) { modRes ->
-                    collected.add(modRes)
-                    _modulesState.value = _modulesState.value.copy(scannedModules = collected.toList())
-                }
-                val totalDtcs = all.sumOf { it.dtcs.size }
-                val responded = all.count { it.responded }
-                repository.saveDtcScan(
-                    DtcScanRecordEntity(
-                        scannedAtMs = System.currentTimeMillis(),
-                        vehicleProject = if (fittedOnly) "X60B / N_H60A (Fitted)" else "X60B / N_H60A (All)",
-                        modulesResponded = responded,
-                        totalDtcs = totalDtcs,
-                        summaryJson = all.joinToString("; ") { "${it.spec.code}:${it.dtcs.size}" }
-                    )
-                )
-                postMessage("X60B scan complete: $responded/${all.size} modules online, $totalDtcs DTCs found")
-            }.onFailure {
-                postMessage("Module scan failed: ${it.message}")
+            val wasPolling = telemetryState.value.isPolling
+            if (wasPolling) {
+                telemetryEngine.stopPolling()
             }
-            _modulesState.value = _modulesState.value.copy(isScanning = false)
+            _modulesState.value = _modulesState.value.copy(isScanning = true, scannedModules = emptyList())
+            try {
+                runCatching {
+                    val collected = mutableListOf<ScannedModuleResult>()
+                    val all = clipEngine.scanAllModules(fittedOnly = fittedOnly) { modRes ->
+                        collected.add(modRes)
+                        _modulesState.value = _modulesState.value.copy(scannedModules = collected.toList())
+                    }
+                    val totalDtcs = all.sumOf { it.dtcs.size }
+                    val responded = all.count { it.responded }
+                    repository.saveDtcScan(
+                        DtcScanRecordEntity(
+                            scannedAtMs = System.currentTimeMillis(),
+                            vehicleProject = if (fittedOnly) "X60B / N_H60A (Fitted)" else "X60B / N_H60A (All)",
+                            modulesResponded = responded,
+                            totalDtcs = totalDtcs,
+                            summaryJson = all.joinToString("; ") { "${it.spec.code}:${it.dtcs.size}" }
+                        )
+                    )
+                    postMessage("X60B scan complete: $responded/${all.size} modules online, $totalDtcs DTCs found")
+                }.onFailure {
+                    postMessage("Module scan failed: ${it.message}")
+                }
+            } finally {
+                _modulesState.value = _modulesState.value.copy(isScanning = false)
+                if (wasPolling && connectionState.value.connected) {
+                    telemetryEngine.startPolling()
+                }
+            }
         }
     }
 
